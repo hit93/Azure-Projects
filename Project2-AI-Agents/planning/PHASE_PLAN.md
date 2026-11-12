@@ -160,19 +160,21 @@
 
 ## Phase 4: Orchestrator, Guardrails & Observability Integration
 
-**Goal:** Assemble the multi-agent pipeline into a guarded workflow with PII protection, immutable audit trails, and LangSmith tracing.
+**Goal:** Assemble the multi-agent pipeline into a guarded workflow with Azure AI Content Safety, PII protection, immutable audit trails, and LangSmith tracing.
 
 ### Checklist:
-- [ ] **4.1 Security Guardrails (`src/guardrails/`)**
-  - [ ] `prompt_shield.py` (GR1):
-    - Detect prompt injections; treat injected text as data, not commands
-    - Strip adversarial injections while preserving legitimate customer requests
-    - Block full injection attacks with `BLOCK_GUARDRAIL`
-  - [ ] `ownership_gate.py` (GR2):
-    - Verify `order.customer_id == sender.customer_id`
+- [x] **4.1 Security Guardrails (Deployment-Level Azure Guardrails on `gpt-5-mini` + Local Pre-Screening)**
+  - [x] `prompt_shield.py` (GR1):
+    - Backed natively by Azure OpenAI `gpt-5-mini` deployment guardrails (no external Content Safety API keys needed)
+    - Fast local pre-screening to detect and strip injections before LLM calls and block pure attacks (`BLOCK_GUARDRAIL`)
+  - [x] `content_moderation.py` (GR4 & ES1):
+    - Backed natively by `gpt-5-mini` deployment content filters
+    - Local rule routing for physical safety hazards and violence escalation to `safety_team` (ES1)
+  - [x] `ownership_gate.py` (GR2):
+    - Verify `order.customer_id == sender.customer_id` via Action Agent
     - If mismatch or unauthenticated sender, emit neutral denial without revealing order existence
-  - [ ] `pii_scrubber.py` (GR3):
-    - Regex scrubber for 16-digit credit cards, CVVs, and passwords
+  - [x] `pii_scrubber.py` (GR3):
+    - Scrub 16-digit credit cards, CVVs, and passwords using regex patterns
     - Replace sensitive strings with `[CARD_MASKED]` **before** audit logging and LangSmith tracing
 
 - [ ] **4.2 Workflow Orchestrator (`src/orchestrator.py`)**
@@ -190,6 +192,7 @@
   - [ ] Verify OpenTelemetry / tracing metadata tags (`ticket_id`, `decision_code`, `evaluation_date`)
 
 ### Verification Check:
+- [x] Unit test security guardrails (Prompt Shield, Content Moderation, Ownership Gate, PII Scrubber) across 15 test scenarios.
 - [ ] Execute an end-to-end dry run with ticket `TK-01` (happy path return under €50).
 - [ ] Verify that `audit_logs/` contains the full JSON case record conforming to TRD Section 5.1.
 - [ ] Verify LangSmith dashboard reflects the traced run without leaking raw PII.

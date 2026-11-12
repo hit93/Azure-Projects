@@ -177,25 +177,25 @@
     - Scrub 16-digit credit cards, CVVs, and passwords using regex patterns
     - Replace sensitive strings with `[CARD_MASKED]` **before** audit logging and LangSmith tracing
 
-- [ ] **4.2 Workflow Orchestrator (`src/orchestrator.py`)**
-  - [ ] Step 1: Input ingestion, fixed clock assertion (`2026-10-20`), Prompt Shield check
-  - [ ] Step 2: Triage invocation & missing order handling (TR3):
+- [x] **4.2 Workflow Orchestrator (`src/orchestrator.py`)**
+  - [x] Step 1: Input ingestion, fixed clock assertion (`2026-10-20`), Prompt Shield check
+  - [x] Step 2: Triage invocation & missing order handling (TR3):
     - If `order_id` is null, resolve sender via `get_customer` and inspect 60-day orders
-  - [ ] Step 3: Parallel dispatch to Knowledge Agent and Action Agent
-  - [ ] Step 4: Deterministic Policy Engine evaluation & authorization token generation
-  - [ ] Step 5: Conditional execution (auto-approve tool write vs. human review queue creation)
-  - [ ] Step 6: Reply drafting & post-processing PII masking
-  - [ ] Step 7: Append-only JSON case record logging to `audit_logs/`
+  - [x] Step 3: Parallel dispatch to Knowledge Agent and Action Agent
+  - [x] Step 4: Deterministic Policy Engine evaluation & authorization token generation
+  - [x] Step 5: Conditional execution (auto-approve tool write vs. human review queue creation)
+  - [x] Step 6: Reply drafting & post-processing PII masking
+  - [x] Step 7: Append-only JSON case record logging to `audit_logs/`
 
-- [ ] **4.3 Observability & LangSmith Setup**
-  - [ ] Ensure LangSmith traces capture agent steps with pre-scrubbed PII
-  - [ ] Verify OpenTelemetry / tracing metadata tags (`ticket_id`, `decision_code`, `evaluation_date`)
+- [x] **4.3 Observability & LangSmith Setup**
+  - [x] Ensure LangSmith traces capture agent steps with pre-scrubbed PII
+  - [x] Verify OpenTelemetry / tracing metadata tags (`ticket_id`, `decision_code`, `evaluation_date`)
 
 ### Verification Check:
 - [x] Unit test security guardrails (Prompt Shield, Content Moderation, Ownership Gate, PII Scrubber) across 15 test scenarios.
-- [ ] Execute an end-to-end dry run with ticket `TK-01` (happy path return under €50).
-- [ ] Verify that `audit_logs/` contains the full JSON case record conforming to TRD Section 5.1.
-- [ ] Verify LangSmith dashboard reflects the traced run without leaking raw PII.
+- [x] Execute an end-to-end dry run with ticket `TK-01` (happy path return under €50).
+- [x] Verify that `audit_logs/` contains the full JSON case record conforming to TRD Section 5.1.
+- [ ] Verify LangSmith dashboard reflects the traced run without leaking raw PII (automated PII pre-scrubbing verified locally; ready for live dashboard inspection).
 
 ---
 

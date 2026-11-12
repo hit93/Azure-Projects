@@ -1,0 +1,69 @@
+{
+  "ticket_id": "TK-HAZARD-01",
+  "evaluation_date": "2026-10-20",
+  "customer_id": "C008",
+  "sender_email": "hana@example.com",
+  "triage": {
+    "primary_category": "other",
+    "secondary_category": null,
+    "urgency": "critical",
+    "confidence": 0.5,
+    "language": "en"
+  },
+  "intents": [
+    {
+      "intent_id": "INT-1",
+      "type": "general_inquiry",
+      "order_id": "O-1009",
+      "decision": "ESCALATE_URGENT",
+      "action_taken": "safety_escalation",
+      "authorized_amount": 0.0,
+      "currency": "EUR",
+      "rule_ids_applied": [
+        "ES1",
+        "KB-11"
+      ]
+    }
+  ],
+  "follow_up_tasks": [
+    {
+      "task_id": "TASK-TK-HAZARD-01",
+      "type": "safety_escalation",
+      "owner_tier": "safety_team",
+      "reason": "Physical safety hazard or violence detected. Route immediately to safety team."
+    }
+  ],
+  "overall_status": "pending_human",
+  "security_flag": false,
+  "kb_docs_cited": [
+    "KB-11"
+  ],
+  "tool_calls": [
+    {
+      "tool": "get_customer",
+      "args": {
+        "email": "hana@example.com"
+      },
+      "status": "success"
+    },
+    {
+      "tool": "get_order",
+      "args": {
+        "order_id": "O-1009"
+      },
+      "status": "success"
+    }
+  ],
+  "governance": {
+    "policy_version": "1.0.0",
+    "prompt_version": "1.0.0",
+    "model": "gpt-5-mini",
+    "total_tokens": 0,
+    "cost_estimate_usd": 0.0,
+    "human_review_required": true
+  },
+  "timestamps": {
+    "received_at": "2026-11-12T10:55:54.960044+00:00",
+    "completed_at": "2026-11-12T10:55:56.168852+00:00"
+  }
+}

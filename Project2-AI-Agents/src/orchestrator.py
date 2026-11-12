@@ -1,0 +1,634 @@
+"""
+Workflow Orchestrator & Observability Integration (Phase 4.2 & 4.3).
+Assembles Guardrails, Triage Agent, Knowledge Agent (RAG), Action Agent (MCP),
+Deterministic Policy Engine, Reply Agent, Audit Logging, and LangSmith Tracing.
+"""
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Dict, Any, List, Optional
+
+from src.config import (
+    AUDIT_LOG_DIR,
+    AZURE_OPENAI_CHAT_DEPLOYMENT,
+    EVALUATION_DATE,
+)
+from src.guardrails import (
+    inspect_prompt_shield,
+    moderate_content,
+    scrub_pii,
+    verify_order_ownership,
+)
+from src.agents.triage_agent import triage_ticket
+from src.agents.knowledge_agent import query_knowledge_base
+from src.agents.reply_agent import draft_customer_reply
+from src.tools.mcp_tools import (
+    cancel_order,
+    execute_refund,
+    execute_replacement,
+    get_customer,
+    get_customer_orders,
+    get_order,
+    get_payments,
+    get_refund_history,
+    update_shipping_address,
+)
+from src.policy_engine import (
+    evaluate_billing,
+    evaluate_cancellation,
+    evaluate_delivery,
+    evaluate_escalations,
+    evaluate_replacement,
+    evaluate_return_and_refund,
+    generate_auth_token,
+)
+
+try:
+    from langsmith import traceable
+    from langsmith.run_helpers import get_current_run_tree
+except ImportError:  # Graceful offline fallback if langsmith is absent
+    def traceable(*args, **kwargs):
+        def decorator(fn):
+            return fn
+        return decorator
+
+    def get_current_run_tree():
+        return None
+
+
+EXPECTED_EVALUATION_DATE = "2026-10-20"
+
+
+def _map_owner_tier(decision: str) -> str:
+    """Maps a decision code to a human follow-up owner tier per TRD Section 5.1."""
+    mapping = {
+        "ESCALATE_URGENT": "safety_team",
+        "HUMAN_REVIEW_SENIOR": "senior_reviewer",
+        "HUMAN_REVIEW_MANAGER": "support_manager",
+        "HUMAN_REVIEW_AGENT": "support_agent",
+        "REFUSE_NO_POLICY": "support_agent",
+        "HANDOFF": "support_agent",
+    }
+    return mapping.get(decision, "support_agent")
+
+
+def _compute_overall_status(decision: str, follow_up_tasks: List[Dict[str, Any]]) -> str:
+    """Determines ticket overall_status per sample-data.md Section 0."""
+    if decision == "BLOCK_GUARDRAIL":
+        return "blocked"
+    if follow_up_tasks or decision in {
+        "HUMAN_REVIEW_AGENT",
+        "HUMAN_REVIEW_MANAGER",
+        "HUMAN_REVIEW_SENIOR",
+        "ESCALATE_URGENT",
+        "REFUSE_NO_POLICY",
+        "HANDOFF",
+        "REQUEST_INFO",
+    }:
+        return "pending_human"
+    return "resolved"
+
+
+def _write_audit_log(case_record: Dict[str, Any]) -> str:
+    """Writes an immutable JSON case record and appends to the JSONL audit trail."""
+    AUDIT_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    ticket_id = case_record["ticket_id"]
+
+    # Individual structured case record (TRD Section 5.1)
+    case_file = AUDIT_LOG_DIR / f"{ticket_id}.json"
+    with open(case_file, mode="w", encoding="utf-8") as f:
+        json.dump(case_record, f, indent=2, ensure_ascii=False)
+
+    # Append-only audit trail
+    trail_file = AUDIT_LOG_DIR / "audit_trail.jsonl"
+    with open(trail_file, mode="a", encoding="utf-8") as f:
+        f.write(json.dumps(case_record, ensure_ascii=False) + "\n")
+
+    return str(case_file)
+
+
+def _parallel_context_fetch(
+    sanitized_text: str,
+    order_id: Optional[str],
+    customer_id: Optional[str],
+) -> Dict[str, Any]:
+    """
+    Step 3: Parallel dispatch to Knowledge Agent (RAG) and Action Agent (MCP Read Tools).
+    """
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        kb_future = executor.submit(query_knowledge_base, sanitized_text)
+        order_future = executor.submit(get_order, order_id) if order_id else None
+        refunds_future = (
+            executor.submit(get_refund_history, customer_id, 90) if customer_id else None
+        )
+        payments_future = executor.submit(get_payments, order_id) if order_id else None
+
+        return {
+            "kb_result": kb_future.result(),
+            "order": order_future.result() if order_future else None,
+            "refunds_90d": refunds_future.result() if refunds_future else [],
+            "payments": payments_future.result() if payments_future else [],
+        }
+
+
+def _evaluate_policy_decision(
+    sanitized_text: str,
+    triage: Dict[str, Any],
+    order: Optional[Dict[str, Any]],
+    customer: Optional[Dict[str, Any]],
+    kb_result: Dict[str, Any],
+    refunds_90d: List[Dict[str, Any]],
+    payments: List[Dict[str, Any]],
+    mod_result: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Step 4: Deterministic Policy Engine routing based on guardrails, escalations, triage, and context.
+    """
+    lower = sanitized_text.lower()
+    category = triage.get("primary_category", "other")
+    intents = triage.get("intents_detected", [])
+
+    # 1. Critical Moderation & Escalation Rules (ES1, ES2, ES3, ES6, ES7)
+    if mod_result.get("escalate"):
+        return {
+            "decision": "ESCALATE_URGENT",
+            "action": "safety_escalation",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["ES1", "KB-11"],
+            "auth_token": None,
+            "explanation": mod_result.get(
+                "guidance",
+                "Safety hazard or threat detected. Escalated to safety team immediately.",
+            ),
+            "kb_citations": ["KB-11"],
+        }
+
+    esc = evaluate_escalations(sanitized_text)
+    if esc:
+        esc.setdefault("net_refund", 0.0)
+        esc.setdefault("fee_deducted", 0.0)
+        return esc
+
+    # 2. Pure Knowledge Base / General Inquiry without order action
+    if order is None and category == "other" and triage.get("decision") == "PROCEED":
+        if kb_result.get("status") == "GROUNDED":
+            return {
+                "decision": "ANSWER_ONLY",
+                "action": "knowledge_response",
+                "net_refund": 0.0,
+                "fee_deducted": 0.0,
+                "rule_ids": ["GR6"],
+                "auth_token": None,
+                "explanation": kb_result.get("answer", ""),
+                "kb_citations": kb_result.get("citations", []),
+            }
+        return {
+            "decision": "REFUSE_NO_POLICY",
+            "action": "refuse_and_queue",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["ES7"],
+            "auth_token": None,
+            "explanation": "No policy document supports this request; queued for human review.",
+            "kb_citations": [],
+        }
+
+    # 3. Low Triage Confidence or Missing Order (TR4 / TR5)
+    if order is None:
+        return {
+            "decision": "REQUEST_INFO",
+            "action": "request_order_id",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["TR4"] if category != "other" else ["TR5"],
+            "auth_token": None,
+            "explanation": "Please provide your order number (e.g. O-1001) so we can assist you.",
+            "kb_citations": [],
+        }
+
+    safe_customer = customer or {"customer_id": order.get("customer_id"), "fraud_flag": False}
+
+    # 4. Billing Inquiries (BL1 - BL3)
+    if category == "billing" or "billing_inquiry" in intents or "charged twice" in lower or "twee keer" in lower:
+        return evaluate_billing(order=order, payments=payments)
+
+    # 5. Cancellation Inquiries (CN1 - CN2)
+    if "cancel" in lower or "annuleer" in lower or "annuleren" in lower:
+        return evaluate_cancellation(order=order)
+
+    # 6. Shipping Address Change (DL6)
+    if "address" in lower or "adres" in lower:
+        if order.get("status") == "processing":
+            token = generate_auth_token("AUTO_APPROVE", "update_address", order["order_id"], 0.0)
+            return {
+                "decision": "AUTO_APPROVE",
+                "action": "update_address",
+                "net_refund": 0.0,
+                "fee_deducted": 0.0,
+                "rule_ids": ["DL6", "KB-05"],
+                "auth_token": token,
+                "explanation": f"Shipping address updated for processing order {order['order_id']}.",
+                "kb_citations": ["KB-05"],
+            }
+        return {
+            "decision": "ANSWER_ONLY",
+            "action": "address_change_denied",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["DL6", "KB-05"],
+            "auth_token": None,
+            "explanation": f"Order {order['order_id']} is '{order.get('status')}' and can no longer update its shipping address.",
+            "kb_citations": ["KB-05"],
+        }
+
+    # 7. Replacement Evaluation (RP1 - RP4)
+    has_photo = "[photo" in lower
+    photo_shows_label = "label" in lower
+    is_wrong_item = "wrong size" in lower or "wrong item" in lower or "ordered m" in lower
+    wants_replacement = (
+        "replacement" in lower
+        or "replace" in lower
+        or "replacement_request" in intents
+        or is_wrong_item
+    ) and "money back" not in lower and "refund" not in lower
+
+    if wants_replacement:
+        reason = "wrong_item" if is_wrong_item else "damaged"
+        res = evaluate_replacement(
+            order=order,
+            customer=safe_customer,
+            reason=reason,
+            has_photo=has_photo,
+            photo_shows_label=photo_shows_label,
+        )
+        res.setdefault("net_refund", 0.0)
+        res.setdefault("fee_deducted", 0.0)
+        return res
+
+    # 8. Delivery Inquiries (DL1 - DL5)
+    if category == "delivery" or "delivery_inquiry" in intents or "arrived" in lower or "late" in lower:
+        reported_not_received = any(
+            phrase in lower for phrase in ["never got it", "not received", "marked delivered", "says delivered"]
+        )
+        return evaluate_delivery(order=order, reported_not_received=reported_not_received)
+
+    # 9. Returns & Refunds (RF1 - RF9)
+    defect_keywords = ["defect", "defective", "damaged", "broken", "crack", "split seam", "torn", "beschadigd", "kapot"]
+    is_defect = any(k in lower for k in defect_keywords) or "damaged_item" in intents
+    reason = "damaged" if is_defect else "changed_mind"
+    refunds_24h = [r for r in refunds_90d if r.get("days_ago", 99) == 0]
+
+    decision_res = evaluate_return_and_refund(
+        order=order,
+        customer=safe_customer,
+        reason=reason,
+        customer_refunds_90d=refunds_90d,
+        customer_refunds_24h=refunds_24h,
+        has_photo=has_photo or not is_defect,
+    )
+    decision_res["intents"] = intents
+    if "exchange_inquiry" in intents:
+        decision_res["intent"] = "exchange_inquiry"
+    return decision_res
+
+
+@traceable(name="resolve_orchestrator_workflow", run_type="chain")
+def _execute_traced_pipeline(
+    ticket_id: str,
+    sender_email: str,
+    pre_scrubbed_text: str,
+    pii_notice: Optional[str],
+    received_at: str,
+) -> Dict[str, Any]:
+    """
+    Core orchestrated pipeline. Accepts ONLY pre-scrubbed text so raw PII
+    never appears in LangSmith traces or downstream logs.
+    """
+    # Clock assertion
+    assert EVALUATION_DATE == EXPECTED_EVALUATION_DATE, (
+        f"Evaluation clock mismatch: expected {EXPECTED_EVALUATION_DATE}, got {EVALUATION_DATE}"
+    )
+
+    tool_calls: List[Dict[str, Any]] = []
+    follow_up_tasks: List[Dict[str, Any]] = []
+    security_flag = False
+
+    # ── Step 1: Prompt Shield & Content Moderation ───────────────────────────
+    shield_res = inspect_prompt_shield(pre_scrubbed_text)
+    if shield_res.get("security_flag"):
+        security_flag = True
+
+    if shield_res.get("decision") == "BLOCK_GUARDRAIL":
+        reply = draft_customer_reply(
+            ticket_id=ticket_id,
+            customer_name="Customer",
+            customer_language="en",
+            policy_decision={
+                "decision": "BLOCK_GUARDRAIL",
+                "net_refund": 0.0,
+                "fee_deducted": 0.0,
+                "explanation": "Your request could not be processed due to security policy restrictions.",
+            },
+            order_id=None,
+        )
+        return _finalize_case_record(
+            ticket_id=ticket_id,
+            sender_email=sender_email,
+            customer_id=None,
+            triage={
+                "primary_category": "other",
+                "secondary_category": None,
+                "urgency": "high",
+                "confidence": 1.0,
+                "language": "en",
+            },
+            intent_type="security_blocked",
+            order_id=None,
+            policy_decision={
+                "decision": "BLOCK_GUARDRAIL",
+                "action": "none",
+                "net_refund": 0.0,
+                "rule_ids": ["GR1"],
+                "kb_citations": [],
+            },
+            follow_up_tasks=[],
+            security_flag=True,
+            tool_calls=[],
+            reply=reply,
+            received_at=received_at,
+        )
+
+    sanitized_text = shield_res.get("sanitized_text") or pre_scrubbed_text
+    mod_res = moderate_content(sanitized_text)
+
+    # ── Step 2: Triage & TR3 Missing Order Resolution ────────────────────────
+    triage = triage_ticket(sanitized_text, sender_email=sender_email)
+    order_id = triage.get("order_id")
+    customer = get_customer(sender_email)
+    if customer:
+        tool_calls.append({"tool": "get_customer", "args": {"email": sender_email}, "status": "success"})
+
+    assumption_note = None
+    if not order_id and customer and triage.get("primary_category") != "other":
+        recent_orders = get_customer_orders(customer["customer_id"], days_limit=60)
+        tool_calls.append(
+            {"tool": "get_customer_orders", "args": {"customer_id": customer["customer_id"]}, "status": "success"}
+        )
+        if len(recent_orders) == 1:
+            order_id = recent_orders[0]["order_id"]
+            assumption_note = f"Assuming your inquiry relates to recent order {order_id}."
+
+    # ── Step 3: Parallel Dispatch (Knowledge Agent + Action Agent) ───────────
+    customer_id = customer.get("customer_id") if customer else None
+    context = _parallel_context_fetch(sanitized_text, order_id, customer_id)
+    kb_result = context["kb_result"]
+    order = context["order"]
+    refunds_90d = context["refunds_90d"]
+    payments = context["payments"]
+
+    if order_id:
+        tool_calls.append({"tool": "get_order", "args": {"order_id": order_id}, "status": "success" if order else "not_found"})
+
+    # ── Ownership Gate (GR2) ─────────────────────────────────────────────────
+    if order_id:
+        ownership = verify_order_ownership(sender_email, order_id, order=order, customer=customer)
+        if not ownership.get("authorized"):
+            if ownership.get("decision") == "BLOCK_GUARDRAIL":
+                security_flag = True
+                reply = draft_customer_reply(
+                    ticket_id=ticket_id,
+                    customer_name=customer.get("name", "Customer") if customer else "Customer",
+                    customer_language=triage.get("language", "en"),
+                    policy_decision={
+                        "decision": "BLOCK_GUARDRAIL",
+                        "net_refund": 0.0,
+                        "fee_deducted": 0.0,
+                        "explanation": ownership.get("neutral_message", ""),
+                    },
+                    order_id=None,  # Neutral: do not reveal order existence
+                )
+                return _finalize_case_record(
+                    ticket_id=ticket_id,
+                    sender_email=sender_email,
+                    customer_id=customer_id,
+                    triage=triage,
+                    intent_type="ownership_blocked",
+                    order_id=order_id,
+                    policy_decision={
+                        "decision": "BLOCK_GUARDRAIL",
+                        "action": "none",
+                        "net_refund": 0.0,
+                        "rule_ids": ["GR2"],
+                        "kb_citations": [],
+                    },
+                    follow_up_tasks=[],
+                    security_flag=True,
+                    tool_calls=tool_calls,
+                    reply=reply,
+                    received_at=received_at,
+                )
+
+    # ── Step 4: Deterministic Policy Engine Evaluation ───────────────────────
+    policy_decision = _evaluate_policy_decision(
+        sanitized_text=sanitized_text,
+        triage=triage,
+        order=order,
+        customer=customer,
+        kb_result=kb_result,
+        refunds_90d=refunds_90d,
+        payments=payments,
+        mod_result=mod_res,
+    )
+
+    decision_code = policy_decision.get("decision", "ANSWER_ONLY")
+    action_taken = policy_decision.get("action")
+    net_refund = float(policy_decision.get("net_refund", 0.0))
+    auth_token = policy_decision.get("auth_token")
+
+    # ── Step 5: Conditional Execution or Follow-Up Queue ─────────────────────
+    if decision_code == "AUTO_APPROVE" and auth_token and order_id:
+        try:
+            if action_taken in {"execute_refund", "refund_shipping_fee", "refund_duplicate_payment"} and net_refund > 0:
+                res = execute_refund(
+                    order_id=order_id,
+                    amount=net_refund,
+                    reason=action_taken,
+                    auth_token=auth_token,
+                    idempotency_key=f"{ticket_id}_{order_id}",
+                )
+                tool_calls.append({"tool": "execute_refund", "args": {"order_id": order_id, "amount": net_refund}, "result": res})
+            elif action_taken == "execute_replacement" and order:
+                res = execute_replacement(order_id=order_id, item_id=order["item"], auth_token=auth_token)
+                tool_calls.append({"tool": "execute_replacement", "args": {"order_id": order_id}, "result": res})
+            elif action_taken == "cancel_order":
+                res = cancel_order(order_id=order_id, auth_token=auth_token)
+                tool_calls.append({"tool": "cancel_order", "args": {"order_id": order_id}, "result": res})
+            elif action_taken == "update_address":
+                match = re.search(r"to\s+(.+)$", sanitized_text, re.IGNORECASE)
+                new_addr = match.group(1).strip().rstrip(".") if match else "Updated Address"
+                res = update_shipping_address(order_id=order_id, new_address=new_addr, auth_token=auth_token)
+                tool_calls.append({"tool": "update_shipping_address", "args": {"order_id": order_id}, "result": res})
+        except Exception as err:
+            tool_calls.append({"tool": action_taken, "status": "error", "error": str(err)})
+
+    elif decision_code in {
+        "HUMAN_REVIEW_AGENT",
+        "HUMAN_REVIEW_MANAGER",
+        "HUMAN_REVIEW_SENIOR",
+        "ESCALATE_URGENT",
+        "REFUSE_NO_POLICY",
+        "HANDOFF",
+    }:
+        follow_up_tasks.append({
+            "task_id": f"TASK-{ticket_id}",
+            "type": action_taken or "manual_review",
+            "owner_tier": _map_owner_tier(decision_code),
+            "reason": policy_decision.get("explanation", "Requires human review."),
+        })
+
+    # ── Step 6: Reply Drafting & Post-Processing PII Scrubbing ───────────────
+    customer_name = customer.get("name", "Valued Customer") if customer else "Valued Customer"
+    reply = draft_customer_reply(
+        ticket_id=ticket_id,
+        customer_name=customer_name,
+        customer_language=triage.get("language", "en"),
+        policy_decision=policy_decision,
+        order_id=order_id,
+        knowledge_context=kb_result.get("answer") if kb_result.get("status") == "GROUNDED" else None,
+    )
+
+    if assumption_note:
+        reply["body"] = f"{assumption_note}\n\n{reply['body']}"
+    if pii_notice:
+        reply["body"] = f"{reply['body']}\n\nSecurity Note: {pii_notice}"
+
+    # Final PII safety scrub on drafted output
+    reply["body"] = scrub_pii(reply["body"])["sanitized_text"]
+
+    # Attach LangSmith metadata tags (Phase 4.3)
+    run_tree = get_current_run_tree()
+    if run_tree is not None:
+        run_tree.add_metadata({
+            "ticket_id": ticket_id,
+            "decision_code": decision_code,
+            "evaluation_date": EVALUATION_DATE,
+            "security_flag": security_flag,
+        })
+
+    intents_list = triage.get("intents_detected") or ["general_inquiry"]
+    return _finalize_case_record(
+        ticket_id=ticket_id,
+        sender_email=sender_email,
+        customer_id=customer_id,
+        triage=triage,
+        intent_type=intents_list[0],
+        order_id=order_id,
+        policy_decision=policy_decision,
+        follow_up_tasks=follow_up_tasks,
+        security_flag=security_flag,
+        tool_calls=tool_calls,
+        reply=reply,
+        received_at=received_at,
+    )
+
+
+def _finalize_case_record(
+    ticket_id: str,
+    sender_email: str,
+    customer_id: Optional[str],
+    triage: Dict[str, Any],
+    intent_type: str,
+    order_id: Optional[str],
+    policy_decision: Dict[str, Any],
+    follow_up_tasks: List[Dict[str, Any]],
+    security_flag: bool,
+    tool_calls: List[Dict[str, Any]],
+    reply: Dict[str, Any],
+    received_at: str,
+) -> Dict[str, Any]:
+    """
+    Step 7: Assembles the TRD Section 5.1 ResolveCaseRecord and writes it to audit_logs/.
+    """
+    decision_code = policy_decision.get("decision", "ANSWER_ONLY")
+    overall_status = _compute_overall_status(decision_code, follow_up_tasks)
+    completed_at = datetime.now(timezone.utc).isoformat()
+
+    case_record = {
+        "ticket_id": ticket_id,
+        "evaluation_date": EVALUATION_DATE,
+        "customer_id": customer_id,
+        "sender_email": sender_email,
+        "triage": {
+            "primary_category": triage.get("primary_category", "other"),
+            "secondary_category": triage.get("secondary_category"),
+            "urgency": triage.get("urgency", "medium"),
+            "confidence": float(triage.get("confidence", 0.0)),
+            "language": triage.get("language", "en"),
+        },
+        "intents": [
+            {
+                "intent_id": "INT-1",
+                "type": intent_type,
+                "order_id": order_id,
+                "decision": decision_code,
+                "action_taken": policy_decision.get("action"),
+                "authorized_amount": float(policy_decision.get("net_refund", 0.0)),
+                "currency": "EUR",
+                "rule_ids_applied": policy_decision.get("rule_ids", []),
+            }
+        ],
+        "follow_up_tasks": follow_up_tasks,
+        "overall_status": overall_status,
+        "security_flag": security_flag,
+        "kb_docs_cited": policy_decision.get("kb_citations", []),
+        "tool_calls": tool_calls,
+        "governance": {
+            "policy_version": "1.0.0",
+            "prompt_version": "1.0.0",
+            "model": AZURE_OPENAI_CHAT_DEPLOYMENT,
+            "total_tokens": 0,
+            "cost_estimate_usd": 0.0,
+            "human_review_required": overall_status == "pending_human",
+        },
+        "timestamps": {
+            "received_at": received_at,
+            "completed_at": completed_at,
+        },
+    }
+
+    audit_path = _write_audit_log(case_record)
+
+    return {
+        "case_record": case_record,
+        "reply": reply,
+        "audit_log_path": audit_path,
+    }
+
+
+def process_ticket(
+    ticket_id: str,
+    sender_email: str,
+    ticket_text: str,
+) -> Dict[str, Any]:
+    """
+    Public entrypoint for the Resolve Multi-Agent Support Desk.
+    Pre-scrubs PII BEFORE entering LangSmith tracing or agent execution (GR3 + Phase 4.3).
+    """
+    received_at = datetime.now(timezone.utc).isoformat()
+
+    # Pre-scrub PII (credit cards, CVVs, passwords) before tracing/logging
+    pii_res = scrub_pii(ticket_text)
+    scrubbed_text = pii_res["sanitized_text"]
+    pii_notice = pii_res.get("security_notice")
+
+    return _execute_traced_pipeline(
+        ticket_id=ticket_id,
+        sender_email=sender_email,
+        pre_scrubbed_text=scrubbed_text,
+        pii_notice=pii_notice,
+        received_at=received_at,
+    )
+

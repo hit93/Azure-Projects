@@ -1,121 +1,127 @@
 """
-Interactive Agent Playground for Phase 3 Specialized Agents.
-Type any custom customer message to test the full pipeline:
-1. Triage Agent (Parses order ID, category, urgency, language)
-2. Knowledge / Policy Evaluation (Checks rules or searches KB)
-3. Reply Agent (Generates final customer email with fee breakdown & SLA)
+Interactive Agent Playground for Phase 4 Guarded Multi-Agent Orchestrator.
+Runs any custom customer ticket through the complete Resolve pipeline:
+1. Guardrails (PII Scrubbing, Prompt Shield, Content Moderation, Ownership Gate)
+2. Triage Agent & Missing Order Resolution (TR3)
+3. Parallel Knowledge Agent (RAG) + Action Agent (MCP Read)
+4. Deterministic Policy Engine & Conditional Tool Execution
+5. Reply Agent (OP1-OP5) & Immutable Audit Logging (TRD Section 5.1)
 """
 
-import sys
+import argparse
 import json
-from src.agents.triage_agent import triage_ticket
-from src.agents.knowledge_agent import query_knowledge_base
-from src.agents.reply_agent import draft_customer_reply
-from src.tools.mcp_tools import get_order
-from src.policy_engine import evaluate_return_and_refund
+import sys
+
+from src.orchestrator import process_ticket
+from src.tools.mcp_tools import reset_mock_data
 
 
-def run_pipeline(user_prompt: str, customer_name: str = "Valued Customer") -> None:
-    """Runs a custom customer prompt through Triage, Knowledge/Policy, and Reply agents."""
-    print("\n" + "=" * 65)
-    print(f"INPUT TICKET:\n\"{user_prompt}\"")
-    print("=" * 65)
+def run_pipeline(
+    user_prompt: str,
+    sender_email: str = "anna@example.com",
+    ticket_id: str = "TK-DEMO",
+    reset_db: bool = True,
+) -> None:
+    """Runs a custom customer prompt through the complete Phase 4 Orchestrator."""
+    if reset_db:
+        reset_mock_data()
 
-    # 1. TRIAGE AGENT
-    print("\n[STEP 1] Triage Agent Analyzing...")
-    triage = triage_ticket(user_prompt)
-    print(json.dumps(triage, indent=2))
+    print("\n" + "=" * 70)
+    print(f"INPUT TICKET [{ticket_id}] | From: {sender_email}")
+    print(f"\"{user_prompt}\"")
+    print("=" * 70)
 
-    order_id = triage.get("order_id")
-    language = triage.get("language", "en")
-    category = triage.get("primary_category", "other")
-    intents = triage.get("intents_detected", [])
-
-    # 2. KNOWLEDGE / POLICY EVALUATION
-    knowledge_context = None
-    policy_decision = {
-        "decision": "ANSWER_ONLY",
-        "net_refund": 0.0,
-        "fee_deducted": 0.0,
-        "explanation": "General inquiry received.",
-        "kb_citations": [],
-    }
-
-    if order_id:
-        print(f"\n[STEP 2] Order {order_id} Detected -> Checking Order & Policy Engine...")
-        order = get_order(order_id)
-        if order:
-            mock_customer = {"customer_id": order["customer_id"], "fraud_flag": False}
-            reason = "damaged" if "damaged_item" in intents else "changed_mind"
-            policy_decision = evaluate_return_and_refund(order=order, customer=mock_customer, reason=reason)
-            policy_decision["intents"] = intents
-            if "exchange_inquiry" in intents:
-                policy_decision["intent"] = "exchange_inquiry"
-            print(f"Policy Engine Decision: {policy_decision.get('decision')}")
-            print(f"Explanation: {policy_decision.get('explanation')}")
-            if policy_decision.get("net_refund", 0) > 0:
-                print(f"Eligible Net Refund: €{policy_decision.get('net_refund'):.2f}")
-        else:
-            print(f"Note: Order ID {order_id} was not found in mock orders.csv.")
-            policy_decision["explanation"] = f"Order {order_id} was not found in our records."
-            policy_decision["decision"] = "REQUEST_INFO"
-    else:
-        print("\n[STEP 2] No Order ID -> Querying Knowledge Base...")
-        kb_result = query_knowledge_base(user_prompt)
-        print(f"KB Status: {kb_result.get('status')}")
-        if kb_result.get("citations"):
-            print(f"KB Citations: {', '.join(kb_result.get('citations'))}")
-        policy_decision["explanation"] = kb_result.get("answer", "")
-        policy_decision["decision"] = "ANSWER_ONLY"
-        knowledge_context = kb_result.get("answer")
-
-    # 3. REPLY AGENT
-    print("\n[STEP 3] Reply Agent Drafting Customer Response...")
-    reply = draft_customer_reply(
-        ticket_id="T-CUSTOM",
-        customer_name=customer_name,
-        customer_language=language,
-        policy_decision=policy_decision,
-        order_id=order_id,
-        knowledge_context=knowledge_context,
+    result = process_ticket(
+        ticket_id=ticket_id,
+        sender_email=sender_email,
+        ticket_text=user_prompt,
     )
 
-    print("\n" + "-" * 65)
+    record = result["case_record"]
+    reply = result["reply"]
+    intent = record["intents"][0]
+
+    print("\n[STEP 1-2] Triage & Guardrail Summary")
+    print(json.dumps({
+        "overall_status": record["overall_status"],
+        "security_flag": record["security_flag"],
+        "customer_id": record["customer_id"],
+        "triage": record["triage"],
+    }, indent=2))
+
+    print("\n[STEP 3-5] Policy Decision & Executed Actions")
+    print(json.dumps({
+        "decision": intent["decision"],
+        "order_id": intent["order_id"],
+        "action_taken": intent["action_taken"],
+        "authorized_amount_eur": intent["authorized_amount"],
+        "rule_ids_applied": intent["rule_ids_applied"],
+        "kb_docs_cited": record["kb_docs_cited"],
+        "tool_calls": [t.get("tool") for t in record["tool_calls"]],
+        "follow_up_tasks": record["follow_up_tasks"],
+    }, indent=2))
+
+    print(f"\n[STEP 7] Audit Record Saved: {result['audit_log_path']}")
+
+    print("\n" + "-" * 70)
     print(f"Subject: {reply['subject']}")
-    print("-" * 65)
+    print("-" * 70)
     print(reply["body"])
-    print("=" * 65 + "\n")
+    print("=" * 70 + "\n")
 
 
-def main():
-    # If the user passed a prompt as a command-line argument:
-    # python demo_agents.py "My jacket from O-1001 was broken"
-    if len(sys.argv) > 1:
-        custom_input = " ".join(sys.argv[1:])
-        run_pipeline(custom_input)
+def main() -> None:
+    parser = argparse.ArgumentParser(description="NorthPeak Resolve Phase 4 Multi-Agent Demo")
+    parser.add_argument("prompt", nargs="*", help="Customer ticket text")
+    parser.add_argument("--email", default="anna@example.com", help="Sender email (default: anna@example.com)")
+    parser.add_argument("--ticket-id", default="TK-DEMO", help="Ticket ID (default: TK-DEMO)")
+    parser.add_argument("--no-reset", action="store_true", help="Do not reset mock CSV data before running")
+    args = parser.parse_args()
+
+    # Command-line mode: python demo_agents.py "My socks from O-1001 don't fit"
+    if args.prompt:
+        custom_input = " ".join(args.prompt)
+        run_pipeline(
+            user_prompt=custom_input,
+            sender_email=args.email,
+            ticket_id=args.ticket_id,
+            reset_db=not args.no_reset,
+        )
         return
 
-    # Otherwise, run in interactive mode
-    print("=" * 65)
-    print("🤖 NorthPeak Multi-Agent Custom Prompt Tester")
-    print("Type your custom customer ticket and press Enter.")
+    # Interactive mode
+    print("=" * 70)
+    print("NorthPeak Multi-Agent Phase 4 Playground (With Guardrails & Audit Logs)")
+    print("Press Enter on sender email to use default: anna@example.com")
     print("Type 'exit' or 'quit' to stop.")
-    print("=" * 65)
+    print("=" * 70)
 
+    counter = 1
     while True:
         try:
-            user_input = input("\nEnter ticket prompt > ").strip()
+            email_input = input("\nSender email [anna@example.com] > ").strip()
+            if email_input.lower() in ("exit", "quit", "q"):
+                print("Goodbye!")
+                break
+            sender_email = email_input or "anna@example.com"
+
+            user_input = input("Enter ticket prompt > ").strip()
+            if user_input.lower() in ("exit", "quit", "q"):
+                print("Goodbye!")
+                break
+            if not user_input:
+                continue
+
+            run_pipeline(
+                user_prompt=user_input,
+                sender_email=sender_email,
+                ticket_id=f"TK-DEMO-{counter:02d}",
+                reset_db=not args.no_reset,
+            )
+            counter += 1
         except (KeyboardInterrupt, EOFError):
             print("\nExiting. Goodbye!")
             break
-
-        if not user_input:
-            continue
-        if user_input.lower() in ("exit", "quit", "q"):
-            print("Goodbye!")
-            break
-
-        run_pipeline(user_input)
 
 
 if __name__ == "__main__":

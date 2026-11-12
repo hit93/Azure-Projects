@@ -55,10 +55,11 @@ def _detect_language_heuristic(text: str) -> str:
     """Detect Dutch vs English using common stopwords and support vocabulary."""
     dutch_markers = [
         r"\bhallo\b", r"\bbedankt\b", r"\bbestelling\b", r"\bretour\b",
-        r"\bterugbetaling\b", r"\bgraag\b", r"\bniet\b", r"\bontvangen\b",
-        r"\bbezorging\b", r"\bpakket\b", r"\bbeschadigd\b", r"\bkapot\b",
-        r"\bwaarom\b", r"\bik wil\b", r"\bgeen\b", r"\bvertraging\b",
-        r"\blevering\b", r"\bgoederen\b", r"\bwanneer\b", r"\bklacht\b"
+        r"\bterugbetaling\b", r"\bterugstorten\b", r"\bgraag\b", r"\bniet\b",
+        r"\bontvangen\b", r"\bbezorging\b", r"\bpakket\b", r"\bbeschadigd\b",
+        r"\bkapot\b", r"\bwaarom\b", r"\bik wil\b", r"\bik ben\b", r"\bgeen\b",
+        r"\bvertraging\b", r"\blevering\b", r"\bgoederen\b", r"\bwanneer\b",
+        r"\bklacht\b", r"\bafgerekend\b", r"\bbetaling\b", r"\bjullie\b", r"\bmijn\b"
     ]
     text_lower = text.lower()
     dutch_count = sum(1 for m in dutch_markers if re.search(m, text_lower))
@@ -97,7 +98,7 @@ def _fallback_triage(ticket_text: str, sender_email: Optional[str] = None) -> Di
             intents.append("damaged_item")
         if any(k in text_lower for k in ["replacement"]):
             intents.append("replacement_request")
-    elif any(k in text_lower for k in ["charge", "charged", "billing", "invoice", "payment", "duplicate", "betaald", "factuur"]):
+    elif any(k in text_lower for k in ["charge", "charged", "billing", "invoice", "payment", "duplicate", "betaald", "factuur", "afgerekend", "betaling", "twee keer"]):
         primary_category = "billing"
         intents.append("billing_inquiry")
     elif any(k in text_lower for k in ["tracking", "delivery", "shipped", "carrier", "late", "delay", "bezorging", "pakket", "levering"]):

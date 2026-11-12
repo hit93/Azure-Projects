@@ -1,0 +1,52 @@
+{
+  "ticket_id": "TK-UI-005",
+  "evaluation_date": "2026-10-20",
+  "customer_id": "C001",
+  "sender_email": "anna@example.com",
+  "triage": {
+    "primary_category": "other",
+    "secondary_category": null,
+    "urgency": "low",
+    "confidence": 0.5,
+    "language": "en"
+  },
+  "intents": [
+    {
+      "intent_id": "INT-1",
+      "type": "general_inquiry",
+      "order_id": null,
+      "decision": "REQUEST_INFO",
+      "action_taken": "request_order_id",
+      "authorized_amount": 0.0,
+      "currency": "EUR",
+      "rule_ids_applied": [
+        "TR5"
+      ]
+    }
+  ],
+  "follow_up_tasks": [],
+  "overall_status": "pending_human",
+  "security_flag": false,
+  "kb_docs_cited": [],
+  "tool_calls": [
+    {
+      "tool": "get_customer",
+      "args": {
+        "email": "anna@example.com"
+      },
+      "status": "success"
+    }
+  ],
+  "governance": {
+    "policy_version": "1.0.0",
+    "prompt_version": "1.0.0",
+    "model": "gpt-5-mini",
+    "total_tokens": 0,
+    "cost_estimate_usd": 0.0,
+    "human_review_required": true
+  },
+  "timestamps": {
+    "received_at": "2026-11-12T17:24:07.448880+00:00",
+    "completed_at": "2026-11-12T17:24:08.123764+00:00"
+  }
+}

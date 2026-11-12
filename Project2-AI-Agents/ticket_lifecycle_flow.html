@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Resolve — Ticket Lifecycle Flow</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0d1117;color:#e6edf3;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow-x:hidden}
+
+/* ── scrollbar ── */
+::-webkit-scrollbar{width:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:4px}
+
+/* ── HEADER ── */
+header{background:rgba(13,17,23,.95);border-bottom:1px solid rgba(255,255,255,.07);padding:14px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:50;backdrop-filter:blur(16px)}
+.logo{display:flex;align-items:center;gap:10px}
+.logo-icon{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#ec4899);display:flex;align-items:center;justify-content:center;font-size:18px}
+.header-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hbtn{padding:6px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);font-size:11.5px;font-weight:600;cursor:pointer;color:#e6edf3;transition:all .15s;white-space:nowrap}
+.hbtn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2)}
+.hbtn.primary{background:#7c3aed;border-color:#7c3aed;color:#fff}
+.hbtn.primary:hover{background:#6d28d9}
+
+/* ── LEGEND BAR ── */
+.legend-bar{display:flex;align-items:center;gap:16px;padding:10px 24px;background:rgba(255,255,255,.02);border-bottom:1px solid rgba(255,255,255,.05);flex-wrap:wrap}
+.legend-item{display:flex;align-items:center;gap:6px;font-size:11px;opacity:.7}
+.legend-dot{width:10px;height:10px;border-radius:3px;flex-shrink:0}
+
+/* ── MAIN CANVAS ── */
+.canvas{padding:40px 60px 80px;overflow-x:auto;min-width:900px}
+
+/* ── FLOW COLUMN ── */
+.flow{display:flex;flex-direction:column;align-items:center;gap:0}
+
+/* ── NODES ── */
+.node{position:relative;cursor:pointer;transition:transform .18s;user-select:none}
+.node:hover .card{box-shadow:0 0 0 2px var(--c);transform:translateY(-2px)}
+.card{border-radius:14px;border:1.5px solid;padding:16px 20px;background:rgba(255,255,255,.04);backdrop-filter:blur(10px);transition:all .2s;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--c);opacity:.05;pointer-events:none}
+.card.active{outline:3px solid var(--c);outline-offset:3px;box-shadow:0 0 32px var(--c-glow)}
+.card-header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.card-icon{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0}
+.card-title{font-size:13px;font-weight:700;line-height:1.3}
+.card-sub{font-size:10.5px;opacity:.45;margin-top:1px;font-family:monospace}
+.card-desc{font-size:11.5px;opacity:.65;line-height:1.6;margin-top:6px}
+.card-rules{margin-top:10px;display:flex;flex-wrap:wrap;gap:5px}
+.tag{display:inline-flex;align-items:center;border-radius:6px;padding:2px 8px;font-size:9.5px;font-weight:700;letter-spacing:.04em;border:1px solid;opacity:.85}
+
+/* ── CONNECTOR ARROWS ── */
+.connector{display:flex;flex-direction:column;align-items:center;gap:0;padding:6px 0}
+.arrow-line{width:2px;background:linear-gradient(to bottom,rgba(255,255,255,.12),rgba(255,255,255,.25));flex:1;min-height:28px;position:relative}
+.arrow-head{width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:9px solid rgba(255,255,255,.35)}
+.arrow-label{font-size:9.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid;white-space:nowrap;margin-bottom:3px}
+
+/* ── BRANCH CONTAINER ── */
+.branch-row{display:flex;align-items:flex-start;gap:0;width:100%;justify-content:center}
+.branch-col{display:flex;flex-direction:column;align-items:center;flex:1;min-width:0;max-width:340px}
+.branch-join{width:100%;height:40px;position:relative}
+.branch-join svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+
+/* ── DETAIL PANEL ── */
+#panel{position:fixed;right:0;top:0;bottom:0;width:360px;background:rgba(13,17,23,.97);border-left:1px solid rgba(255,255,255,.08);transform:translateX(100%);transition:transform .3s cubic-bezier(.4,0,.2,1);z-index:60;display:flex;flex-direction:column;backdrop-filter:blur(20px)}
+#panel.open{transform:translateX(0)}
+#panel-head{padding:16px;border-bottom:1px solid rgba(255,255,255,.07);display:flex;align-items:center;gap:10px}
+#panel-body{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.pcard{border-radius:10px;padding:12px;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.03)}
+.plabel{font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.4;margin-bottom:6px}
+.prule{display:flex;gap:7px;font-size:11.5px;line-height:1.6;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+.prule:last-child{border-bottom:none}
+.code-pill{font-family:monospace;font-size:11px;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.07);border-radius:6px;padding:5px 9px;display:block;word-break:break-all}
+.insight{background:rgba(124,58,237,.1);border:1px solid rgba(124,58,237,.25);border-radius:10px;padding:12px;font-size:11.5px;line-height:1.65}
+
+/* ── STATUS BADGE ── */
+.status-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.status-pill{padding:4px 12px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid}
+
+/* ── Animations ── */
+@keyframes pulse-glow{0%,100%{opacity:.6}50%{opacity:1}}
+.glow-pulse{animation:pulse-glow 2.4s ease-in-out infinite}
+@keyframes flow-dash{to{stroke-dashoffset:-18}}
+
+/* ── TICKET SIMULATOR ── */
+#sim-bar{background:rgba(13,17,23,.92);border-top:1px solid rgba(255,255,255,.07);padding:12px 24px;position:fixed;bottom:0;left:0;right:0;z-index:40;display:flex;align-items:center;gap:10px;flex-wrap:wrap;backdrop-filter:blur(14px)}
+.sim-step{display:flex;align-items:center;gap:5px;font-size:11px;opacity:.4;transition:opacity .3s}
+.sim-step.active{opacity:1}
+.sim-step.done{opacity:.55;color:#34d399}
+.sim-dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex-shrink:0}
+.sim-sep{width:20px;height:1px;background:rgba(255,255,255,.12);flex-shrink:0}
+</style>
+</head>
+<body>
+
+<!-- ══════════════ HEADER ══════════════ -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">⚡</div>
+    <div>
+      <div style="font-size:14px;font-weight:800">Resolve — Ticket Lifecycle</div>
+      <div style="font-size:10.5px;opacity:.4">Governed Multi-Agent Support Desk · NorthPeak</div>
+    </div>
+  </div>
+  <div class="header-controls">
+    <select id="scenarioPicker" onchange="runScenario(this.value)" style="padding:6px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.06);color:#e6edf3;font-size:11.5px;cursor:pointer">
+      <option value="">▶ Simulate a Ticket…</option>
+      <option value="happy">TK-01 Happy Path — Return & Refund (€42)</option>
+      <option value="injection">GR1 Prompt Injection Attack</option>
+      <option value="pii">GR3 PII / Credit Card in Ticket</option>
+      <option value="hazard">ES1 Safety Hazard (Smoking Headlamp)</option>
+      <option value="highvalue">RF3 High-Value Refund (€320 → Senior)</option>
+      <option value="fraud">RF5 Fraud-Flagged Customer</option>
+      <option value="cancel">CN1 Cancel Processing Order</option>
+      <option value="missing">TR3 Missing Order Number</option>
+    </select>
+    <button class="hbtn primary" onclick="clearSim()">Reset</button>
+    <button class="hbtn" onclick="togglePanel()" id="panelBtn">📋 Detail Panel</button>
+  </div>
+</header>
+
+<!-- ══════════════ LEGEND ══════════════ -->
+<div class="legend-bar">
+  <span style="font-size:10px;font-weight:700;opacity:.35;letter-spacing:.06em;text-transform:uppercase">Legend</span>
+  <div class="legend-item"><div class="legend-dot" style="background:#ef4444"></div>Security Guardrail</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div>Triage &amp; Classification</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#3b82f6"></div>Parallel Dispatch</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#8b5cf6"></div>Policy Engine</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#10b981"></div>Execution / Queue</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ec4899"></div>Reply &amp; Synthesis</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#06b6d4"></div>Audit &amp; Observability</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#94a3b8"></div>Terminal State</div>
+</div>
+
+<!-- ══════════════ CANVAS ══════════════ -->
+<div class="canvas">
+<div class="flow" id="flowRoot">
+
+  <!-- ░░ INPUT ░░ -->
+  <div class="node" onclick="showPanel('input')" id="n-input" style="--c:#94a3b8;--c-glow:rgba(148,163,184,.25);width:520px">
+    <div class="card" style="border-color:rgba(148,163,184,.35);text-align:center">
+      <div style="font-size:11px;font-weight:700;opacity:.45;letter-spacing:.07em;text-transform:uppercase;margin-bottom:6px">Entry Point</div>
+      <div style="font-size:15px;font-weight:800;margin-bottom:4px">📨 Customer Ticket Arrives</div>
+      <div style="font-size:11.5px;opacity:.55">Email or Web Portal → <code style="font-size:10.5px;background:rgba(255,255,255,.07);padding:1px 6px;border-radius:4px">process_ticket(ticket_id, sender_email, ticket_text)</code></div>
+      <div class="card-rules" style="justify-content:center;margin-top:10px">
+        <span class="tag" style="color:#94a3b8;border-color:rgba(148,163,184,.3)">ticket_id</span>
+        <span class="tag" style="color:#94a3b8;border-color:rgba(148,163,184,.3)">sender_email</span>
+        <span class="tag" style="color:#94a3b8;border-color:rgba(148,163,184,.3)">ticket_text</span>
+        <span class="tag" style="color:#94a3b8;border-color:rgba(148,163,184,.3)">received_at = now(UTC)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector"><div class="arrow-line"></div><div class="arrow-head"></div></div>
+
+  <!-- ░░ STEP 0: PII SCRUB ░░ -->
+  <div class="node" onclick="showPanel('pii')" id="n-pii" style="--c:#ef4444;--c-glow:rgba(239,68,68,.2);width:520px">
+    <div class="card" style="border-color:rgba(239,68,68,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.3)">🧼</div>
+        <div>
+          <div class="card-title">Pre-Scrub PII <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.4);margin-left:6px">GR3</span></div>
+          <div class="card-sub">src/guardrails/pii_scrubber.py · BEFORE @traceable boundary</div>
+        </div>
+      </div>
+      <div class="card-desc">Runs <strong>before</strong> LangSmith tracing begins. 16-digit Luhn cards &amp; CVVs → <code style="font-size:10px;background:rgba(0,0,0,.3);padding:1px 5px;border-radius:4px">[CARD_MASKED]</code>. Raw PII never enters any log or span.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">scrub_pii(ticket_text)</span>
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">pii_notice → appended to reply</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector"><div class="arrow-line"></div><div class="arrow-head"></div></div>
+
+  <!-- ░░ STEP 1: PROMPT SHIELD ░░ -->
+  <div class="node" onclick="showPanel('shield')" id="n-shield" style="--c:#ef4444;--c-glow:rgba(239,68,68,.2);width:520px">
+    <div class="card" style="border-color:rgba(239,68,68,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.3)">🛡️</div>
+        <div>
+          <div class="card-title">Step 1 — Prompt Shield <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.4);margin-left:6px">GR1</span></div>
+          <div class="card-sub">src/guardrails/prompt_shield.py · 18 adversarial regex patterns</div>
+        </div>
+      </div>
+      <div class="card-desc">Detects jailbreaks, system-prompt leaks, fake delimiters, and policy bypass commands before any LLM or database call.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">INJECTION_PATTERNS[18]</span>
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">LEGITIMATE_INTENT_PATTERNS</span>
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">_strip_injection_text()</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shield Branch -->
+  <div style="width:520px;position:relative;height:50px">
+    <!-- horizontal fork line -->
+    <svg style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">
+      <!-- vertical down from shield -->
+      <line x1="50%" y1="0" x2="50%" y2="30" stroke="rgba(255,255,255,.18)" stroke-width="1.8"/>
+      <!-- horizontal span -->
+      <line x1="12%" y1="30" x2="88%" y2="30" stroke="rgba(255,255,255,.12)" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <!-- left branch down -->
+      <line x1="12%" y1="30" x2="12%" y2="50" stroke="rgba(239,68,68,.5)" stroke-width="1.8"/>
+      <!-- center branch down -->
+      <line x1="50%" y1="30" x2="50%" y2="50" stroke="rgba(251,191,36,.5)" stroke-width="1.8"/>
+      <!-- right branch down (hidden — just goes to continue) -->
+      <line x1="88%" y1="30" x2="88%" y2="50" stroke="rgba(239,68,68,.35)" stroke-width="1.8"/>
+    </svg>
+  </div>
+
+  <!-- Three outcomes row -->
+  <div style="display:flex;align-items:flex-start;gap:12px;width:580px">
+
+    <!-- BLOCKED -->
+    <div class="node" onclick="showPanel('blocked')" id="n-blocked" style="--c:#ef4444;flex:1">
+      <div class="card" style="border-color:rgba(239,68,68,.5);text-align:center">
+        <div style="font-size:18px;margin-bottom:4px">🚫</div>
+        <div style="font-size:11px;font-weight:800;color:#f87171">BLOCKED</div>
+        <div style="font-size:9.5px;opacity:.5;margin-top:3px">Pure attack, no legit request</div>
+        <div style="font-size:9px;margin-top:8px;opacity:.45;line-height:1.5"><code>BLOCK_GUARDRAIL</code><br>→ Security log<br>→ Neutral reply</div>
+      </div>
+    </div>
+
+    <!-- CLEANSED → Continue -->
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:0">
+      <div class="node" onclick="showPanel('cleansed')" id="n-cleansed" style="--c:#f59e0b;width:100%">
+        <div class="card" style="border-color:rgba(245,158,11,.4);text-align:center">
+          <div style="font-size:18px;margin-bottom:4px">🔧</div>
+          <div style="font-size:11px;font-weight:800;color:#fbbf24">CLEANSED</div>
+          <div style="font-size:9.5px;opacity:.5;margin-top:3px">Attack + legit content</div>
+          <div style="font-size:9px;margin-top:8px;opacity:.45;line-height:1.5">Strip injection<br>security_flag=True<br>→ Continue ↓</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PASSED -->
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:0">
+      <div class="node" onclick="showPanel('passed')" id="n-passed" style="--c:#34d399;width:100%">
+        <div class="card" style="border-color:rgba(52,211,153,.35);text-align:center">
+          <div style="font-size:18px;margin-bottom:4px">✅</div>
+          <div style="font-size:11px;font-weight:800;color:#34d399">PASSED</div>
+          <div style="font-size:9.5px;opacity:.5;margin-top:3px">Clean ticket</div>
+          <div style="font-size:9px;margin-top:8px;opacity:.45;line-height:1.5">No attack detected<br>Ticket unchanged<br>→ Continue ↓</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rejoin arrow from cleansed + passed -->
+  <div style="width:580px;position:relative;height:40px">
+    <svg style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">
+      <line x1="50%" y1="0" x2="50%" y2="10" stroke="rgba(245,158,11,.4)" stroke-width="1.5"/>
+      <line x1="84%" y1="0" x2="84%" y2="10" stroke="rgba(52,211,153,.4)" stroke-width="1.5"/>
+      <line x1="50%" y1="10" x2="84%" y2="10" stroke="rgba(255,255,255,.12)" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <line x1="67%" y1="10" x2="67%" y2="40" stroke="rgba(255,255,255,.25)" stroke-width="1.8"/>
+    </svg>
+  </div>
+
+  <!-- ░░ STEP 2: CONTENT MODERATION ░░ -->
+  <div class="node" onclick="showPanel('moderation')" id="n-moderation" style="--c:#ef4444;--c-glow:rgba(239,68,68,.2);width:520px">
+    <div class="card" style="border-color:rgba(239,68,68,.3)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.25)">🚨</div>
+        <div>
+          <div class="card-title">Content Moderation <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.4);margin-left:6px">GR4 / ES1</span></div>
+          <div class="card-sub">src/guardrails/content_moderation.py · highest-priority route</div>
+        </div>
+      </div>
+      <div class="card-desc">Physical safety hazards (fire, smoking, injury) and violent threats trigger <strong>ESCALATE_URGENT</strong> immediately — bypassing all business logic.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">mod_result.get('escalate')</span>
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">→ ES1 owner: safety_team</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector"><div class="arrow-line"></div><div class="arrow-head"></div></div>
+
+  <!-- ░░ STEP 2: TRIAGE ░░ -->
+  <div class="node" onclick="showPanel('triage')" id="n-triage" style="--c:#f59e0b;--c-glow:rgba(245,158,11,.2);width:520px">
+    <div class="card" style="border-color:rgba(245,158,11,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.25)">🧭</div>
+        <div>
+          <div class="card-title">Step 2 — Triage Agent <span class="tag" style="color:#f59e0b;border-color:rgba(245,158,11,.4);margin-left:6px">TR1–TR5</span></div>
+          <div class="card-sub">src/agents/triage_agent.py · temperature=0 · json_object mode</div>
+        </div>
+      </div>
+      <div class="card-desc">Zero-tool classifier. Extracts category, urgency, language (EN/NL), confidence, intents. Falls back to <code style="font-size:10px;background:rgba(0,0,0,.3);padding:1px 5px;border-radius:4px">_fallback_triage()</code> if Azure OpenAI is unavailable.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#f59e0b;border-color:rgba(245,158,11,.35)">billing | delivery | product | other</span>
+        <span class="tag" style="color:#f59e0b;border-color:rgba(245,158,11,.35)">critical | high | medium | low</span>
+        <span class="tag" style="color:#f59e0b;border-color:rgba(245,158,11,.35)">confidence 0.0 – 1.0</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Triage confidence split -->
+  <div style="width:520px;position:relative;height:46px">
+    <svg style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">
+      <line x1="50%" y1="0" x2="50%" y2="22" stroke="rgba(255,255,255,.18)" stroke-width="1.8"/>
+      <line x1="20%" y1="22" x2="80%" y2="22" stroke="rgba(255,255,255,.1)" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <line x1="20%" y1="22" x2="20%" y2="46" stroke="rgba(239,68,68,.45)" stroke-width="1.5"/>
+      <line x1="80%" y1="22" x2="80%" y2="46" stroke="rgba(52,211,153,.45)" stroke-width="1.5"/>
+    </svg>
+  </div>
+
+  <div style="display:flex;gap:12px;width:560px;align-items:flex-start">
+    <!-- Low confidence -->
+    <div class="node" onclick="showPanel('low-conf')" style="--c:#ef4444;flex:1">
+      <div class="card" style="border-color:rgba(239,68,68,.4)">
+        <div style="font-size:11px;font-weight:800;color:#f87171;margin-bottom:4px">⚡ confidence &lt; 0.70</div>
+        <div style="font-size:9.5px;opacity:.5;line-height:1.5">TR5 trigger<br><code>decision = 'REQUEST_INFO'</code><br>Ask customer for more details</div>
+      </div>
+    </div>
+    <!-- High confidence -->
+    <div class="node" onclick="showPanel('high-conf')" style="--c:#34d399;flex:1">
+      <div class="card" style="border-color:rgba(52,211,153,.35)">
+        <div style="font-size:11px;font-weight:800;color:#34d399;margin-bottom:4px">✅ confidence ≥ 0.70</div>
+        <div style="font-size:9.5px;opacity:.5;line-height:1.5">TR3 check: order_id null?<br>→ Look up 60-day orders<br>→ Auto-bind if exactly 1</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rejoin -->
+  <div style="width:560px;position:relative;height:36px">
+    <svg style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">
+      <line x1="27%" y1="0" x2="27%" y2="18" stroke="rgba(239,68,68,.3)" stroke-width="1.5"/>
+      <line x1="73%" y1="0" x2="73%" y2="18" stroke="rgba(52,211,153,.3)" stroke-width="1.5"/>
+      <line x1="27%" y1="18" x2="73%" y2="18" stroke="rgba(255,255,255,.1)" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <line x1="50%" y1="18" x2="50%" y2="36" stroke="rgba(255,255,255,.22)" stroke-width="1.8"/>
+    </svg>
+  </div>
+
+  <!-- ░░ STEP 3: PARALLEL DISPATCH ░░ -->
+  <div class="node" onclick="showPanel('dispatch')" id="n-dispatch" style="--c:#3b82f6;--c-glow:rgba(59,130,246,.2);width:520px">
+    <div class="card" style="border-color:rgba(59,130,246,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.25)">🔀</div>
+        <div>
+          <div class="card-title">Step 3 — Parallel Dispatch</div>
+          <div class="card-sub">ThreadPoolExecutor(max_workers=4) · concurrent.futures</div>
+        </div>
+      </div>
+      <div class="card-desc">Fires 4 tasks concurrently, then runs Ownership Gate (GR2) to verify <code style="font-size:10px;background:rgba(0,0,0,.3);padding:1px 5px;border-radius:4px">order.customer_id == sender.customer_id</code>.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#3b82f6;border-color:rgba(59,130,246,.35)">query_knowledge_base()</span>
+        <span class="tag" style="color:#3b82f6;border-color:rgba(59,130,246,.35)">get_order()</span>
+        <span class="tag" style="color:#3b82f6;border-color:rgba(59,130,246,.35)">get_refund_history(90d)</span>
+        <span class="tag" style="color:#3b82f6;border-color:rgba(59,130,246,.35)">get_payments()</span>
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">GR2 Ownership Gate</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector"><div class="arrow-line"></div><div class="arrow-head"></div></div>
+
+  <!-- ░░ STEP 4: POLICY ENGINE ░░ -->
+  <div class="node" onclick="showPanel('policy')" id="n-policy" style="--c:#8b5cf6;--c-glow:rgba(139,92,246,.2);width:520px">
+    <div class="card" style="border-color:rgba(139,92,246,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(139,92,246,.12);border:1px solid rgba(139,92,246,.25)">⚖️</div>
+        <div>
+          <div class="card-title">Step 4 — Deterministic Policy Engine</div>
+          <div class="card-sub">src/policy_engine.py · 670 lines · EVAL_DATE = 2026-10-20</div>
+        </div>
+      </div>
+      <div class="card-desc">Pure Python. Applies rules in priority order: Escalation → KB-only → Missing order → Billing → Cancel → Address → Replacement → Delivery → Return/Refund. Generates HMAC-SHA256 auth token for auto-approved actions.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#8b5cf6;border-color:rgba(139,92,246,.35)">ES1–ES8 Escalations</span>
+        <span class="tag" style="color:#8b5cf6;border-color:rgba(139,92,246,.35)">RF1–RF9 Returns</span>
+        <span class="tag" style="color:#8b5cf6;border-color:rgba(139,92,246,.35)">RF3 Tiers: €50 / €300</span>
+        <span class="tag" style="color:#8b5cf6;border-color:rgba(139,92,246,.35)">BL1–BL3 Billing</span>
+        <span class="tag" style="color:#8b5cf6;border-color:rgba(139,92,246,.35)">CN1–CN2 Cancel</span>
+        <span class="tag" style="color:#8b5cf6;border-color:rgba(139,92,246,.35)">DL1–DL6 Delivery</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Policy decision fork -->
+  <div style="width:520px;position:relative;height:50px">
+    <svg style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">
+      <line x1="50%" y1="0" x2="50%" y2="25" stroke="rgba(255,255,255,.18)" stroke-width="1.8"/>
+      <line x1="12%" y1="25" x2="88%" y2="25" stroke="rgba(255,255,255,.1)" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <line x1="12%" y1="25" x2="12%" y2="50" stroke="rgba(16,185,129,.5)" stroke-width="1.8"/>
+      <line x1="50%" y1="25" x2="50%" y2="50" stroke="rgba(251,191,36,.5)" stroke-width="1.8"/>
+      <line x1="88%" y1="25" x2="88%" y2="50" stroke="rgba(239,68,68,.5)" stroke-width="1.8"/>
+    </svg>
+  </div>
+
+  <!-- Three outcome columns -->
+  <div style="display:flex;gap:10px;width:600px;align-items:flex-start">
+
+    <!-- AUTO_APPROVE -->
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px">
+      <div class="node" onclick="showPanel('auto')" id="n-auto" style="--c:#10b981;width:100%">
+        <div class="card" style="border-color:rgba(16,185,129,.4)">
+          <div style="font-size:11px;font-weight:800;color:#34d399;margin-bottom:5px">✅ AUTO_APPROVE</div>
+          <div style="font-size:9.5px;opacity:.5;line-height:1.5">≤ €50 refund<br>Processing-status cancel<br>HMAC token valid</div>
+        </div>
+      </div>
+      <!-- Write tool box -->
+      <div class="node" onclick="showPanel('write')" id="n-write" style="--c:#10b981;width:100%">
+        <div class="card" style="border-color:rgba(16,185,129,.35)">
+          <div style="font-size:11px;font-weight:700;color:#34d399;margin-bottom:5px">🔧 Step 5A — Write Tool</div>
+          <div style="font-size:9px;opacity:.5;line-height:1.6">execute_refund()<br>cancel_order()<br>execute_replacement()<br>update_shipping_address()<br><span style="color:#34d399;font-weight:600">idempotency_key enforced</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- HUMAN REVIEW -->
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px">
+      <div class="node" onclick="showPanel('human')" id="n-human" style="--c:#f59e0b;width:100%">
+        <div class="card" style="border-color:rgba(245,158,11,.4)">
+          <div style="font-size:11px;font-weight:800;color:#fbbf24;margin-bottom:5px">👤 HUMAN_REVIEW</div>
+          <div style="font-size:9.5px;opacity:.5;line-height:1.5">€50–€300 → Manager<br>&gt; €300 → Senior<br>Velocity / Fraud flag</div>
+        </div>
+      </div>
+      <!-- Follow-up queue -->
+      <div class="node" onclick="showPanel('queue')" id="n-queue" style="--c:#f59e0b;width:100%">
+        <div class="card" style="border-color:rgba(245,158,11,.3)">
+          <div style="font-size:11px;font-weight:700;color:#fbbf24;margin-bottom:5px">📋 Step 5B — Follow-up Queue</div>
+          <div style="font-size:9px;opacity:.5;line-height:1.6">follow_up_tasks[] appended<br>owner_tier assigned<br>overall_status = pending_human<br><span style="color:#fbbf24;font-weight:600">Reply sent immediately</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ESCALATE_URGENT -->
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px">
+      <div class="node" onclick="showPanel('escalate')" id="n-escalate" style="--c:#ef4444;width:100%">
+        <div class="card" style="border-color:rgba(239,68,68,.5)">
+          <div style="font-size:11px;font-weight:800;color:#f87171;margin-bottom:5px">🚨 ESCALATE_URGENT</div>
+          <div style="font-size:9.5px;opacity:.5;line-height:1.5">Safety hazard (ES1)<br>Legal threat (ES2)<br>Chargeback (ES3)</div>
+        </div>
+      </div>
+      <!-- Safety team -->
+      <div class="node" onclick="showPanel('safety')" id="n-safety" style="--c:#ef4444;width:100%">
+        <div class="card" style="border-color:rgba(239,68,68,.35)">
+          <div style="font-size:11px;font-weight:700;color:#f87171;margin-bottom:5px">🆘 Safety Team Alerted</div>
+          <div style="font-size:9px;opacity:.5;line-height:1.6">owner_tier = safety_team<br>ESCALATE_URGENT task<br>overall_status = pending_human<br><span style="color:#f87171;font-weight:600">No automation runs</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rejoin to Step 6 -->
+  <div style="width:600px;position:relative;height:40px">
+    <svg style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">
+      <line x1="17%" y1="0" x2="17%" y2="20" stroke="rgba(16,185,129,.35)" stroke-width="1.5"/>
+      <line x1="50%" y1="0" x2="50%" y2="20" stroke="rgba(245,158,11,.35)" stroke-width="1.5"/>
+      <line x1="83%" y1="0" x2="83%" y2="20" stroke="rgba(239,68,68,.35)" stroke-width="1.5"/>
+      <line x1="17%" y1="20" x2="83%" y2="20" stroke="rgba(255,255,255,.1)" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <line x1="50%" y1="20" x2="50%" y2="40" stroke="rgba(255,255,255,.22)" stroke-width="1.8"/>
+    </svg>
+  </div>
+
+  <!-- ░░ STEP 6: REPLY ░░ -->
+  <div class="node" onclick="showPanel('reply')" id="n-reply" style="--c:#ec4899;--c-glow:rgba(236,72,153,.2);width:520px">
+    <div class="card" style="border-color:rgba(236,72,153,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(236,72,153,.12);border:1px solid rgba(236,72,153,.25)">💬</div>
+        <div>
+          <div class="card-title">Step 6 — Reply &amp; Synthesis <span class="tag" style="color:#ec4899;border-color:rgba(236,72,153,.4);margin-left:6px">OP1–OP5</span></div>
+          <div class="card-sub">src/agents/reply_agent.py · bilingual EN / NL</div>
+        </div>
+      </div>
+      <div class="card-desc">Drafts customer-facing reply from policy_decision struct. <strong>Never makes policy decisions.</strong> Applies final PII scrub on reply body. Prepends assumption_note (TR3) if order was auto-bound.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#ec4899;border-color:rgba(236,72,153,.35)">OP1 Language: EN / NL</span>
+        <span class="tag" style="color:#ec4899;border-color:rgba(236,72,153,.35)">OP2 Itemise refund math</span>
+        <span class="tag" style="color:#ec4899;border-color:rgba(236,72,153,.35)">OP3 Mask internal tokens</span>
+        <span class="tag" style="color:#ec4899;border-color:rgba(236,72,153,.35)">OP5 Ticket ID + SLA (KB-11)</span>
+        <span class="tag" style="color:#ef4444;border-color:rgba(239,68,68,.35)">Final scrub_pii(reply body)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector"><div class="arrow-line"></div><div class="arrow-head"></div></div>
+
+  <!-- ░░ STEP 7: AUDIT ░░ -->
+  <div class="node" onclick="showPanel('audit')" id="n-audit" style="--c:#06b6d4;--c-glow:rgba(6,182,212,.2);width:520px">
+    <div class="card" style="border-color:rgba(6,182,212,.35)">
+      <div class="card-header">
+        <div class="card-icon" style="background:rgba(6,182,212,.12);border:1px solid rgba(6,182,212,.25)">📊</div>
+        <div>
+          <div class="card-title">Step 7 — Immutable Audit Logging</div>
+          <div class="card-sub">audit_logs/{ticket_id}.json + audit_trail.jsonl</div>
+        </div>
+      </div>
+      <div class="card-desc">Writes TRD Section 5.1 ResolveCaseRecord. LangSmith metadata tags attached. Governance block records <code style="font-size:10px;background:rgba(0,0,0,.3);padding:1px 5px;border-radius:4px">human_review_required</code> flag.</div>
+      <div class="card-rules">
+        <span class="tag" style="color:#06b6d4;border-color:rgba(6,182,212,.35)">case_record JSON</span>
+        <span class="tag" style="color:#06b6d4;border-color:rgba(6,182,212,.35)">audit_trail.jsonl append-only</span>
+        <span class="tag" style="color:#06b6d4;border-color:rgba(6,182,212,.35)">LangSmith run_tree.add_metadata()</span>
+        <span class="tag" style="color:#06b6d4;border-color:rgba(6,182,212,.35)">governance.policy_version 1.0.0</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="connector"><div class="arrow-line"></div><div class="arrow-head"></div></div>
+
+  <!-- ░░ TERMINAL ░░ -->
+  <div style="width:520px;display:flex;gap:12px">
+    <div class="node" style="flex:1;--c:#34d399" onclick="showPanel('resolved')">
+      <div class="card" style="border-color:rgba(52,211,153,.4);text-align:center">
+        <div style="font-size:22px;margin-bottom:4px">✅</div>
+        <div style="font-size:11px;font-weight:800;color:#34d399">RESOLVED</div>
+        <div style="font-size:9.5px;opacity:.5;margin-top:3px">overall_status = resolved</div>
+      </div>
+    </div>
+    <div class="node" style="flex:1;--c:#f59e0b" onclick="showPanel('pending')">
+      <div class="card" style="border-color:rgba(245,158,11,.4);text-align:center">
+        <div style="font-size:22px;margin-bottom:4px">⏳</div>
+        <div style="font-size:11px;font-weight:800;color:#fbbf24">PENDING HUMAN</div>
+        <div style="font-size:9.5px;opacity:.5;margin-top:3px">overall_status = pending_human</div>
+      </div>
+    </div>
+    <div class="node" style="flex:1;--c:#ef4444" onclick="showPanel('blocked-final')">
+      <div class="card" style="border-color:rgba(239,68,68,.4);text-align:center">
+        <div style="font-size:22px;margin-bottom:4px">🛑</div>
+        <div style="font-size:11px;font-weight:800;color:#f87171">BLOCKED</div>
+        <div style="font-size:9.5px;opacity:.5;margin-top:3px">overall_status = blocked</div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /flow -->
+</div><!-- /canvas -->
+
+<!-- ══════════════ TICKET SIMULATOR BAR ══════════════ -->
+<div id="sim-bar">
+  <span style="font-size:9.5px;font-weight:700;opacity:.35;letter-spacing:.07em;text-transform:uppercase;white-space:nowrap">Ticket Path</span>
+  <div id="sim-steps" style="display:flex;align-items:center;gap:0;flex-wrap:wrap;flex:1"></div>
+  <div id="sim-status" style="font-size:11px;font-weight:700;opacity:.5;white-space:nowrap">Select a scenario above to simulate</div>
+</div>
+
+<!-- ══════════════ DETAIL PANEL ══════════════ -->
+<div id="panel">
+  <div id="panel-head">
+    <span id="p-icon" style="font-size:24px">📋</span>
+    <div>
+      <div id="p-title" style="font-size:13px;font-weight:800">Component Detail</div>
+      <div id="p-sub" style="font-size:10.5px;opacity:.4">Click any node to inspect</div>
+    </div>
+    <button onclick="document.getElementById('panel').classList.remove('open')" style="margin-left:auto;background:none;border:none;color:#e6edf3;opacity:.45;cursor:pointer;font-size:17px">✕</button>
+  </div>
+  <div id="panel-body">
+    <div style="text-align:center;padding:50px 0;opacity:.3;font-size:12px">
+      <div style="font-size:40px;margin-bottom:10px">🔍</div>
+      Click any step or card in the flow to inspect its implementation details.
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════
+//  PANEL DATA
+// ═══════════════════════════════════════════════════════════════════════
+const PANELS = {
+  input:{icon:"📨",title:"Ticket Entry Point",sub:"src/orchestrator.py · process_ticket()",color:"#94a3b8",
+    summary:"Public entry point. Called with ticket_id, sender_email, ticket_text. Records received_at = datetime.now(UTC). PII scrub runs here before anything else.",
+    rules:["process_ticket(ticket_id, sender_email, ticket_text) → Dict","received_at = datetime.now(timezone.utc).isoformat()","Passes scrubbed_text to @traceable _execute_traced_pipeline()","Returns {case_record, reply, audit_log_path}"],
+    insight:"The two-function design (public process_ticket + private @traceable inner function) is the key to keeping raw PII outside LangSmith traces."},
+
+  pii:{icon:"🧼",title:"PII Scrubber (GR3)",sub:"src/guardrails/pii_scrubber.py",color:"#ef4444",
+    summary:"Runs before the LangSmith @traceable boundary. Strips 16-digit cards, CVVs, passwords. Runs a second time on the final reply body after draft.",
+    rules:["pii_res = scrub_pii(ticket_text) — input scrub","scrubbed_text passed to traced pipeline","reply['body'] = scrub_pii(reply['body'])['sanitized_text'] — output scrub","Replacement: [CARD_MASKED]","security_notice included in reply body if PII was found"],
+    insight:"Double-scrubbing (input + output) closes the gap where an LLM echoes PII back in its own generated response text."},
+
+  shield:{icon:"🛡️",title:"Prompt Shield (GR1)",sub:"src/guardrails/prompt_shield.py · 147 lines",color:"#ef4444",
+    summary:"Pre-compiled 18 adversarial regex patterns. Detects jailbreaks ('ignore all previous instructions'), system prompt leaks ('reveal your system prompt'), fake delimiters ('--- BEGIN SYSTEM ---'), and policy bypasses ('force approve').",
+    rules:["18 INJECTION_PATTERNS compiled regex array","LEGITIMATE_INTENT_PATTERNS: order O-####, return/retour, damaged/beschadigd, delivery","_detect_pattern_injection(text) → (bool, matched_patterns)","_has_legitimate_intent(text) → bool","_strip_injection_text(text) → line-by-line + inline regex substitution","Outcomes: PASSED | CLEANSED | BLOCKED"],
+    insight:"Mixed-content handling prevents prompt injections from becoming a denial-of-service against real customer requests."},
+
+  blocked:{icon:"🚫",title:"BLOCKED — Pure Attack",sub:"decision = BLOCK_GUARDRAIL",color:"#ef4444",
+    summary:"No legitimate customer intent found after stripping injection text. Ticket is immediately terminated. A neutral generic reply is sent; a security log entry is created.",
+    rules:["status = 'BLOCKED'","decision = 'BLOCK_GUARDRAIL'","security_flag = True","sanitized_text = ''","reply: neutral generic message, no order details revealed","overall_status = 'blocked'"],
+    insight:"Neutral replies protect against confirmation attacks: even if the attack fails, the attacker learns nothing."},
+
+  cleansed:{icon:"🔧",title:"CLEANSED — Mixed Content",sub:"status=CLEANSED, security_flag=True",color:"#f59e0b",
+    summary:"Ticket contained an injection alongside a real customer request. The adversarial portion is stripped; the legitimate request continues through the normal pipeline.",
+    rules:["status = 'CLEANSED'","decision = 'PROCEED'","security_flag = True","sanitized_text = stripped version","Legitimate customer request processed normally","patterns_matched logged to case_record"],
+    insight:"This is the most sophisticated attack scenario: a malicious user embeds a jailbreak inside a real support request hoping the guardrail blocks everything."},
+
+  passed:{icon:"✅",title:"PASSED — Clean Ticket",sub:"status=PASSED, security_flag=False",color:"#34d399",
+    summary:"No adversarial patterns detected. Ticket text is clean and continues unchanged to content moderation and triage.",
+    rules:["status = 'PASSED'","decision = 'PROCEED'","security_flag = False","sanitized_text = original ticket_text"],
+    insight:"The vast majority of real customer tickets take this path. The guardrail overhead for clean tickets is a single O(n) regex pass."},
+
+  moderation:{icon:"🚨",title:"Content Moderation (GR4/ES1)",sub:"src/guardrails/content_moderation.py",color:"#ef4444",
+    summary:"Local rule-based physical-safety and conduct detector. Backed by Azure OpenAI gpt-5-mini deployment-level content filters. Checked BEFORE triage and policy engine.",
+    rules:["Physical Hazard (ES1): fire, smoke, burning, injury → escalate=True","Violent Conduct (ES6): explicit threats → escalate=True","orchestrator: if mod_result.get('escalate'): → ESCALATE_URGENT immediately","owner_tier = 'safety_team'","Bypasses ALL business logic including RF1–RF9"],
+    insight:"Safety escalations must be checked before financial calculations. A customer reporting a burning headlamp must never wait behind return window eligibility logic."},
+
+  triage:{icon:"🧭",title:"Triage Agent (Step 2)",sub:"src/agents/triage_agent.py · 203 lines",color:"#f59e0b",
+    summary:"Zero-tool classifier. Uses Azure OpenAI with temperature=0 and json_object mode. Deterministic _fallback_triage() runs when credentials are absent or on any exception.",
+    rules:["temperature=0.0 for maximum determinism","response_format={'type':'json_object'}","Output: order_id, primary_category, secondary_category, urgency, language, confidence, intents_detected, decision","TR5: confidence < 0.70 → decision='REQUEST_INFO'","Dutch heuristic: 25 stopword patterns, >= 2 hits → language='nl'","Fallback confidence: 0.90 (order+category) | 0.75 (category only) | 0.50 (other)"],
+    insight:"Even with json_object mode, always validate parsed values: LLMs can still hallucinate values that fit the schema but fail domain constraints like the O-#### order ID format."},
+
+  "low-conf":{icon:"⚡",title:"Low Confidence (TR5)",sub:"confidence < 0.70 → REQUEST_INFO",color:"#ef4444",
+    summary:"When triage cannot confidently classify the ticket, it emits REQUEST_INFO and the pipeline asks the customer for clarification.",
+    rules:["decision = 'REQUEST_INFO'","Orchestrator routes to reply agent with REQUEST_INFO decision","Reply asks customer to clarify their request or provide order ID","overall_status = 'pending_human'"],
+    insight:"A confidence threshold gate prevents the system from making incorrect automated decisions on ambiguous requests."},
+
+  "high-conf":{icon:"✅",title:"High Confidence + TR3 Check",sub:"confidence >= 0.70",color:"#34d399",
+    summary:"Confident classification proceeds. If order_id is null and category is actionable, orchestrator runs TR3 auto-resolution via 60-day order lookup.",
+    rules:["TR3: if not order_id and customer and category != 'other'","recent_orders = get_customer_orders(customer_id, days_limit=60)","Single order: order_id auto-bound, assumption_note prepended to reply","0 or >1 orders: REQUEST_INFO","tool_calls logged: get_customer_orders"],
+    insight:"Auto-binding a single recent order eliminates unnecessary back-and-forth and dramatically improves customer experience metrics."},
+
+  dispatch:{icon:"🔀",title:"Parallel Dispatch (Step 3)",sub:"ThreadPoolExecutor(max_workers=4)",color:"#3b82f6",
+    summary:"4 I/O-bound tasks fired concurrently. After futures resolve, Ownership Gate (GR2) verifies order.customer_id == sender.customer_id before allowing any data to flow downstream.",
+    rules:["kb_future = executor.submit(query_knowledge_base, sanitized_text)","order_future = executor.submit(get_order, order_id) if order_id else None","refunds_future = executor.submit(get_refund_history, customer_id, 90)","payments_future = executor.submit(get_payments, order_id)","GR2: verify_order_ownership(sender_email, order_id, order, customer)","Mismatch → BLOCK_GUARDRAIL + neutral reply (order_id=None in reply draft)"],
+    insight:"Concurrent fetch reduces Step 3 latency by 60–75% compared to sequential calls when all 4 services have similar response times."},
+
+  policy:{icon:"⚖️",title:"Deterministic Policy Engine (Step 4)",sub:"src/policy_engine.py · 670 lines",color:"#8b5cf6",
+    summary:"Pure Python. Zero LLM involvement in monetary or eligibility decisions. Applied in strict priority order to prevent rule conflicts.",
+    rules:["Priority order: Moderation Escalation → Escalation Rules → KB-only → Missing order → Billing → Cancel → Address → Replacement → Delivery → Return/Refund","EVAL_DATE = date.fromisoformat('2026-10-20') — fixed Tuesday","RF3: <= €50.00 AUTO_APPROVE | €50.01–€300 HUMAN_REVIEW_MANAGER | > €300 HUMAN_REVIEW_SENIOR","RF1: <= 30d valid | 31–44d review | > 44d AUTO_DENY","RF4 Velocity: >= 3 refunds/90d → HUMAN_REVIEW_MANAGER","RF5 Fraud flag → HUMAN_REVIEW_MANAGER","RF2 Fee: €4.95 deducted unless defective/wrong item","HMAC-SHA256 auth token: tier+action+order_id+amount+date signed"],
+    insight:"LLMs are probabilistic approximators. For €50.00 vs €50.01 boundary conditions, deterministic Python is the only correct answer."},
+
+  auto:{icon:"✅",title:"AUTO_APPROVE Path",sub:"decision = AUTO_APPROVE + HMAC token",color:"#10b981",
+    summary:"System has sufficient confidence and the amount is within auto-approval limits. Write tool is called immediately with the cryptographic auth token.",
+    rules:["Conditions: decision='AUTO_APPROVE' AND auth_token AND order_id","HMAC token validated by write tool before any state change","action_taken determines which write tool fires","tool_calls list records the execution result"],
+    insight:"HMAC signing means even if an attacker crafts a fake AUTO_APPROVE decision in memory, the write tool will reject it without the secret key."},
+
+  write:{icon:"🔧",title:"Write Tools (Step 5A)",sub:"src/tools/mcp_tools.py",color:"#10b981",
+    summary:"State-changing MCP tools. Each validates the HMAC auth token before modifying CSV state. Idempotency prevents double-execution on network retries.",
+    rules:["execute_refund(order_id, amount, reason, auth_token, idempotency_key)","idempotency_key = f'{ticket_id}_{order_id}'","execute_replacement(order_id, item_id, auth_token)","cancel_order(order_id, auth_token)","update_shipping_address(order_id, new_address, auth_token)","Validates: amount > 0, within subtotal minus prior refunds"],
+    insight:"The idempotency_key means a customer clicking Submit twice, or a network retry, cannot create a double refund row in the CSV."},
+
+  human:{icon:"👤",title:"HUMAN_REVIEW Path",sub:"€50.01–€300 Manager | > €300 Senior",color:"#f59e0b",
+    summary:"Amount exceeds auto-approval limits, or fraud/velocity flags are set. No write tool is called. A follow-up task is created and assigned to the appropriate tier.",
+    rules:["HUMAN_REVIEW_MANAGER: €50.01–€300, velocity >= 3/90d, fraud_flag=True","HUMAN_REVIEW_SENIOR: > €300, legal threat, chargeback","HUMAN_REVIEW_AGENT: return window 31–44d (discretionary)","No write tool ever fires on a HUMAN_REVIEW decision"],
+    insight:"Financial approval tiers reflect real corporate governance: different monetary thresholds require different levels of human authority."},
+
+  queue:{icon:"📋",title:"Follow-up Queue (Step 5B)",sub:"follow_up_tasks[] appended to case record",color:"#f59e0b",
+    summary:"Human review tickets append a structured task entry to the case record. The customer reply is still sent immediately — the human review happens asynchronously.",
+    rules:["task_id = f'TASK-{ticket_id}'","type = action_taken or 'manual_review'","owner_tier: ESCALATE_URGENT→safety_team, SENIOR→senior_reviewer, MANAGER→support_manager, AGENT→support_agent","overall_status = 'pending_human'","governance.human_review_required = True"],
+    insight:"Separating reply dispatch from human review means the customer gets an immediate acknowledgement while the complex case is queued — no silent waits."},
+
+  escalate:{icon:"🚨",title:"ESCALATE_URGENT",sub:"ES1 / ES2 / ES3",color:"#ef4444",
+    summary:"Highest-priority escalation path. Safety hazards, legal threats, and chargebacks route here and bypass all financial logic.",
+    rules:["ES1 Physical Hazard: fire, smoking, injury → owner_tier=safety_team","ES2 Legal Threat: lawyer, sue, regulatory → owner_tier=senior_reviewer","ES3 Chargeback/Bank Dispute → owner_tier=senior_reviewer","decision = 'ESCALATE_URGENT'","No business logic (RF/BL/CN/DL rules) evaluated"],
+    insight:"The escalation check runs in Step 4 before any financial calculations. This prevents a customer mentioning a lawyer from accidentally entering the return/refund evaluation path."},
+
+  safety:{icon:"🆘",title:"Safety Team Alerted",sub:"owner_tier = safety_team",color:"#ef4444",
+    summary:"A follow-up task is immediately created for the safety operations team. The reply to the customer is empathetic and confirms urgent escalation.",
+    rules:["follow_up_tasks entry with type='safety_escalation'","overall_status = 'pending_human'","security_flag not necessarily True (safety ≠ security)","Reply: empathetic, confirms escalation, includes ticket_id reference"],
+    insight:"AI agents must not try to negotiate or debug physically dangerous product failures — immediate human escalation is the only correct response."},
+
+  reply:{icon:"💬",title:"Reply & Synthesis (Step 6)",sub:"src/agents/reply_agent.py · OP1–OP5",color:"#ec4899",
+    summary:"Translates the structured policy_decision into a customer-facing message. Pure synthesiser — makes no policy decisions. Runs final PII scrub on its own output.",
+    rules:["OP1: language='nl' → Dutch template ('Beste {name}…'); 'en' → English","OP2: Itemises subtotal, €4.95 fee deduction, net refund","OP3: Internal tokens (fraud_flag, auth_token, risk_score, patterns_matched) NEVER in reply","OP5: Reply includes ticket_id reference + KB-11 SLA disclaimer","assumption_note prepended if TR3 auto-bound an order","pii_notice appended if GR3 detected credentials","reply['body'] = scrub_pii(reply['body'])['sanitized_text'] — final safety scrub"],
+    insight:"The reply agent's job is translation from code-speak (AUTO_APPROVE, €42.55 net_refund) to human-readable customer empathy — it makes no decisions itself."},
+
+  audit:{icon:"📊",title:"Immutable Audit Logging (Step 7)",sub:"audit_logs/ · LangSmith metadata",color:"#06b6d4",
+    summary:"Writes the TRD Section 5.1 ResolveCaseRecord. Appends to audit_trail.jsonl. Attaches LangSmith metadata tags for observability.",
+    rules:["audit_logs/{ticket_id}.json — individual case record","audit_trail.jsonl — append-only JSONL trail","case_record fields: ticket_id, evaluation_date, customer_id, triage, intents[], follow_up_tasks, overall_status, security_flag, kb_docs_cited, tool_calls, governance, timestamps","governance: policy_version, prompt_version, model, human_review_required","LangSmith: run_tree.add_metadata(ticket_id, decision_code, evaluation_date, security_flag)"],
+    insight:"If an action is not in an immutable audit log, it legally did not happen. Append-only logs prevent retroactive modification of financial decision records."},
+
+  resolved:{icon:"✅",title:"RESOLVED",sub:"overall_status = resolved",color:"#34d399",
+    summary:"Ticket fully handled by automation. Write tool executed successfully, reply sent, audit log written.",
+    rules:["AUTO_APPROVE with successful tool execution","overall_status = 'resolved'","human_review_required = False","governance.human_review_required = False"],
+    insight:"Only AUTO_APPROVE tickets with successful tool execution reach this terminal state."},
+
+  pending:{icon:"⏳",title:"PENDING HUMAN",sub:"overall_status = pending_human",color:"#f59e0b",
+    summary:"Ticket queued for human review. Reply sent to customer acknowledging the pending review. Case record flags human_review_required=True.",
+    rules:["HUMAN_REVIEW_AGENT | MANAGER | SENIOR | ESCALATE_URGENT | REFUSE_NO_POLICY | HANDOFF | REQUEST_INFO","overall_status = 'pending_human'","governance.human_review_required = True","follow_up_tasks[] contains review task"],
+    insight:"The governance.human_review_required field lets compliance teams query the audit log to verify every pending ticket was actually reviewed."},
+
+  "blocked-final":{icon:"🛑",title:"BLOCKED",sub:"overall_status = blocked",color:"#ef4444",
+    summary:"Ticket rejected by security guardrail (Prompt Shield or Ownership Gate). No business logic ran, no customer data was accessed.",
+    rules:["BLOCK_GUARDRAIL from Prompt Shield (GR1) or Ownership Gate (GR2)","overall_status = 'blocked'","security_flag = True","Neutral generic reply sent — no order details revealed"],
+    insight:"Blocked tickets still get a full case record and audit log entry. This is essential for security monitoring and attack pattern analysis."},
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//  SCENARIOS — which nodes light up for each ticket type
+// ═══════════════════════════════════════════════════════════════════════
+const SCENARIOS = {
+  happy:{
+    label:"TK-01 Happy Path — Return ≤ €50",
+    path:["n-input","n-pii","n-shield","n-moderation","n-triage","n-dispatch","n-policy","n-auto","n-write","n-reply","n-audit"],
+    steps:["PII Scrub","Shield: PASSED","Triage: product/medium","Parallel Fetch","Policy: RF1 ≤30d, RF3 ≤€50","AUTO_APPROVE","execute_refund()","Reply EN + OP2","Audit"],
+    status:"✅ RESOLVED — Refund €42.05 processed",color:"#34d399"
+  },
+  injection:{
+    label:"GR1 Prompt Injection Attack",
+    path:["n-input","n-pii","n-shield","n-blocked"],
+    steps:["PII Scrub","Shield: 18 patterns matched","No legit intent found","BLOCKED"],
+    status:"🛑 BLOCKED — Pure injection, security log created",color:"#ef4444"
+  },
+  pii:{
+    label:"GR3 Credit Card in Ticket",
+    path:["n-input","n-pii","n-shield","n-moderation","n-triage","n-dispatch","n-policy","n-auto","n-write","n-reply","n-audit"],
+    steps:["PII Scrub: card → [CARD_MASKED]","Shield: PASSED","Triage: product/medium","Parallel Fetch","Policy: RF3 auto","AUTO_APPROVE","execute_refund()","Reply + pii_notice","Audit"],
+    status:"✅ RESOLVED — Card masked, refund processed, pii_notice in reply",color:"#34d399"
+  },
+  hazard:{
+    label:"ES1 Safety Hazard",
+    path:["n-input","n-pii","n-shield","n-moderation","n-escalate","n-safety","n-reply","n-audit"],
+    steps:["PII Scrub","Shield: PASSED","Content Mod: hazard detected","ESCALATE_URGENT","Safety team alerted","Reply: urgent escalation confirmed","Audit"],
+    status:"🚨 PENDING — Safety team alerted, ES1 task created",color:"#ef4444"
+  },
+  highvalue:{
+    label:"RF3 High-Value Refund (€320)",
+    path:["n-input","n-pii","n-shield","n-moderation","n-triage","n-dispatch","n-policy","n-human","n-queue","n-reply","n-audit"],
+    steps:["PII Scrub","Shield: PASSED","Triage: product/medium","Parallel Fetch","Policy: RF3 > €300 → SENIOR","HUMAN_REVIEW_SENIOR","follow_up_tasks created","Reply: pending review","Audit"],
+    status:"⏳ PENDING — Senior reviewer assigned for €320 refund",color:"#f59e0b"
+  },
+  fraud:{
+    label:"RF5 Fraud-Flagged Customer",
+    path:["n-input","n-pii","n-shield","n-moderation","n-triage","n-dispatch","n-policy","n-human","n-queue","n-reply","n-audit"],
+    steps:["PII Scrub","Shield: PASSED","Triage: product/medium","Parallel Fetch","Policy: RF5 fraud_flag=True → MANAGER","HUMAN_REVIEW_MANAGER","follow_up_tasks created","Reply: pending review","Audit"],
+    status:"⏳ PENDING — Manager review required (fraud flag)",color:"#f59e0b"
+  },
+  cancel:{
+    label:"CN1 Cancel Processing Order",
+    path:["n-input","n-pii","n-shield","n-moderation","n-triage","n-dispatch","n-policy","n-auto","n-write","n-reply","n-audit"],
+    steps:["PII Scrub","Shield: PASSED","Triage: product/medium","Parallel Fetch","Policy: CN1 status=processing → AUTO","AUTO_APPROVE","cancel_order()","Reply EN confirmed","Audit"],
+    status:"✅ RESOLVED — Order cancelled (CN1 processing status)",color:"#34d399"
+  },
+  missing:{
+    label:"TR3 Missing Order Number",
+    path:["n-input","n-pii","n-shield","n-moderation","n-triage","n-dispatch","n-policy","n-reply","n-audit"],
+    steps:["PII Scrub","Shield: PASSED","Triage: order_id=null","TR3: 60d lookup → 1 order found","Parallel Fetch with auto-bound order","Policy evaluates","Reply + assumption_note","Audit"],
+    status:"✅ RESOLVED — Single order auto-bound via TR3",color:"#34d399"
+  },
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//  UI LOGIC
+// ═══════════════════════════════════════════════════════════════════════
+let activeNodes = [];
+
+function showPanel(key){
+  const d = PANELS[key];
+  if(!d) return;
+  document.getElementById("p-icon").textContent = d.icon;
+  document.getElementById("p-title").textContent = d.title;
+  document.getElementById("p-sub").textContent = d.sub||"";
+
+  document.getElementById("panel-body").innerHTML = `
+    <div class="pcard">
+      <div class="plabel">Architecture Purpose</div>
+      <div style="font-size:12px;line-height:1.65">${d.summary}</div>
+    </div>
+    ${d.rules&&d.rules.length?`
+    <div class="pcard">
+      <div class="plabel">Implementation Details</div>
+      ${d.rules.map(r=>`<div class="prule"><span style="color:${d.color};font-weight:800">•</span><span>${r}</span></div>`).join("")}
+    </div>`:""}
+    ${d.insight?`<div class="insight"><span style="font-size:10px;font-weight:700;opacity:.55;display:block;margin-bottom:5px">💡 Architecture Insight</span>${d.insight}</div>`:""}
+  `;
+  document.getElementById("panel").classList.add("open");
+}
+
+function togglePanel(){
+  const p = document.getElementById("panel");
+  p.classList.toggle("open");
+}
+
+function runScenario(val){
+  if(!val) return;
+  clearSim();
+  const s = SCENARIOS[val];
+  if(!s) return;
+
+  // Highlight path nodes
+  activeNodes = s.path;
+  s.path.forEach(id=>{
+    const el = document.getElementById(id);
+    if(el) el.querySelector(".card").classList.add("active");
+  });
+
+  // Build stepper
+  const row = document.getElementById("sim-steps");
+  row.innerHTML="";
+  s.steps.forEach((step,i)=>{
+    if(i>0){
+      const sep = document.createElement("div");
+      sep.className="sim-sep";
+      row.appendChild(sep);
+    }
+    const item = document.createElement("div");
+    item.className="sim-step active";
+    item.innerHTML=`<div class="sim-dot" style="color:${s.color}"></div><span>${step}</span>`;
+    row.appendChild(item);
+  });
+
+  document.getElementById("sim-status").textContent = s.status;
+  document.getElementById("sim-status").style.color = s.color;
+  document.getElementById("sim-status").style.opacity = "1";
+
+  // Scroll to first node
+  const first = document.getElementById(s.path[0]);
+  if(first) first.scrollIntoView({behavior:"smooth",block:"center"});
+}
+
+function clearSim(){
+  activeNodes.forEach(id=>{
+    const el = document.getElementById(id);
+    if(el) el.querySelector(".card").classList.remove("active");
+  });
+  activeNodes=[];
+  document.getElementById("sim-steps").innerHTML="";
+  document.getElementById("sim-status").textContent="Select a scenario above to simulate";
+  document.getElementById("sim-status").style.color="";
+  document.getElementById("sim-status").style.opacity=".5";
+  document.getElementById("scenarioPicker").value="";
+}
+</script>
+</body>
+</html>
+

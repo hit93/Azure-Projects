@@ -1,0 +1,80 @@
+{
+  "ticket_id": "TK-UI-001",
+  "evaluation_date": "2026-10-20",
+  "customer_id": "C001",
+  "sender_email": "anna@example.com",
+  "triage": {
+    "primary_category": "product",
+    "secondary_category": null,
+    "urgency": "medium",
+    "confidence": 0.9,
+    "language": "en"
+  },
+  "intents": [
+    {
+      "intent_id": "INT-1",
+      "type": "return_request",
+      "order_id": "O-1001",
+      "decision": "AUTO_APPROVE",
+      "action_taken": "execute_refund",
+      "authorized_amount": 34.95,
+      "currency": "EUR",
+      "rule_ids_applied": [
+        "RF1",
+        "RF2",
+        "RF3"
+      ]
+    }
+  ],
+  "follow_up_tasks": [],
+  "overall_status": "resolved",
+  "security_flag": false,
+  "kb_docs_cited": [
+    "KB-01",
+    "KB-02"
+  ],
+  "tool_calls": [
+    {
+      "tool": "get_customer",
+      "args": {
+        "email": "anna@example.com"
+      },
+      "status": "success"
+    },
+    {
+      "tool": "get_order",
+      "args": {
+        "order_id": "O-1001"
+      },
+      "status": "success"
+    },
+    {
+      "tool": "execute_refund",
+      "args": {
+        "order_id": "O-1001",
+        "amount": 34.95
+      },
+      "result": {
+        "status": "success",
+        "refund_id": "R-504",
+        "order_id": "O-1001",
+        "customer_id": "C001",
+        "amount_eur": 34.95,
+        "date": "2026-10-20",
+        "idempotency_key": "TK-UI-001_O-1001"
+      }
+    }
+  ],
+  "governance": {
+    "policy_version": "1.0.0",
+    "prompt_version": "1.0.0",
+    "model": "gpt-5-mini",
+    "total_tokens": 0,
+    "cost_estimate_usd": 0.0,
+    "human_review_required": false
+  },
+  "timestamps": {
+    "received_at": "2026-11-12T17:22:23.109300+00:00",
+    "completed_at": "2026-11-12T17:22:25.504039+00:00"
+  }
+}

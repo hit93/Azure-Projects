@@ -4,6 +4,7 @@ Assembles Guardrails, Triage Agent, Knowledge Agent (RAG), Action Agent (MCP),
 Deterministic Policy Engine, Reply Agent, Audit Logging, and LangSmith Tracing.
 """
 
+import contextvars
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from src.config import (
     AZURE_OPENAI_CHAT_DEPLOYMENT,
     EVALUATION_DATE,
 )
+from src.observability import add_trace_metadata, traceable
 from src.guardrails import (
     inspect_prompt_shield,
     moderate_content,
@@ -44,18 +46,6 @@ from src.policy_engine import (
     evaluate_return_and_refund,
     generate_auth_token,
 )
-
-try:
-    from langsmith import traceable
-    from langsmith.run_helpers import get_current_run_tree
-except ImportError:  # Graceful offline fallback if langsmith is absent
-    def traceable(*args, **kwargs):
-        def decorator(fn):
-            return fn
-        return decorator
-
-    def get_current_run_tree():
-        return None
 
 
 EXPECTED_EVALUATION_DATE = "2026-10-20"
@@ -91,8 +81,10 @@ def _compute_overall_status(decision: str, follow_up_tasks: List[Dict[str, Any]]
     return "resolved"
 
 
+@traceable(name="audit_log_write", run_type="chain")
 def _write_audit_log(case_record: Dict[str, Any]) -> str:
     """Writes an immutable JSON case record and appends to the JSONL audit trail."""
+    add_trace_metadata(stage="audit_log_write", ticket_id=case_record.get("ticket_id"))
     AUDIT_LOG_DIR.mkdir(parents=True, exist_ok=True)
     ticket_id = case_record["ticket_id"]
 
@@ -109,6 +101,13 @@ def _write_audit_log(case_record: Dict[str, Any]) -> str:
     return str(case_file)
 
 
+def _submit_with_context(executor: ThreadPoolExecutor, fn, *args):
+    """Submit a task while preserving the active LangSmith trace context."""
+    ctx = contextvars.copy_context()
+    return executor.submit(ctx.run, fn, *args)
+
+
+@traceable(name="action_agent_read", run_type="chain")
 def _parallel_context_fetch(
     sanitized_text: str,
     order_id: Optional[str],
@@ -117,13 +116,16 @@ def _parallel_context_fetch(
     """
     Step 3: Parallel dispatch to Knowledge Agent (RAG) and Action Agent (MCP Read Tools).
     """
+    add_trace_metadata(stage="action_agent_read", order_id=order_id)
     with ThreadPoolExecutor(max_workers=4) as executor:
-        kb_future = executor.submit(query_knowledge_base, sanitized_text)
-        order_future = executor.submit(get_order, order_id) if order_id else None
+        kb_future = _submit_with_context(executor, query_knowledge_base, sanitized_text)
+        order_future = _submit_with_context(executor, get_order, order_id) if order_id else None
         refunds_future = (
-            executor.submit(get_refund_history, customer_id, 90) if customer_id else None
+            _submit_with_context(executor, get_refund_history, customer_id, 90)
+            if customer_id
+            else None
         )
-        payments_future = executor.submit(get_payments, order_id) if order_id else None
+        payments_future = _submit_with_context(executor, get_payments, order_id) if order_id else None
 
         return {
             "kb_result": kb_future.result(),
@@ -133,6 +135,7 @@ def _parallel_context_fetch(
         }
 
 
+@traceable(name="policy_engine", run_type="chain")
 def _evaluate_policy_decision(
     sanitized_text: str,
     triage: Dict[str, Any],
@@ -146,6 +149,7 @@ def _evaluate_policy_decision(
     """
     Step 4: Deterministic Policy Engine routing based on guardrails, escalations, triage, and context.
     """
+    add_trace_metadata(stage="policy_engine")
     lower = sanitized_text.lower()
     category = triage.get("primary_category", "other")
     intents = triage.get("intents_detected", [])
@@ -307,6 +311,7 @@ def _execute_traced_pipeline(
     Core orchestrated pipeline. Accepts ONLY pre-scrubbed text so raw PII
     never appears in LangSmith traces or downstream logs.
     """
+    add_trace_metadata(stage="orchestrator", ticket_id=ticket_id)
     # Clock assertion
     assert EVALUATION_DATE == EXPECTED_EVALUATION_DATE, (
         f"Evaluation clock mismatch: expected {EXPECTED_EVALUATION_DATE}, got {EVALUATION_DATE}"
@@ -508,16 +513,6 @@ def _execute_traced_pipeline(
     # Final PII safety scrub on drafted output
     reply["body"] = scrub_pii(reply["body"])["sanitized_text"]
 
-    # Attach LangSmith metadata tags (Phase 4.3)
-    run_tree = get_current_run_tree()
-    if run_tree is not None:
-        run_tree.add_metadata({
-            "ticket_id": ticket_id,
-            "decision_code": decision_code,
-            "evaluation_date": EVALUATION_DATE,
-            "security_flag": security_flag,
-        })
-
     intents_list = triage.get("intents_detected") or ["general_inquiry"]
     return _finalize_case_record(
         ticket_id=ticket_id,
@@ -555,6 +550,17 @@ def _finalize_case_record(
     decision_code = policy_decision.get("decision", "ANSWER_ONLY")
     overall_status = _compute_overall_status(decision_code, follow_up_tasks)
     completed_at = datetime.now(timezone.utc).isoformat()
+
+    # Attach LangSmith metadata tags across all outcomes, including early exits (Phase 4.3)
+    add_trace_metadata(
+        ticket_id=ticket_id,
+        decision_code=decision_code,
+        evaluation_date=EVALUATION_DATE,
+        security_flag=security_flag,
+        overall_status=overall_status,
+        intent_type=intent_type,
+        policy_version="1.0.0",
+    )
 
     case_record = {
         "ticket_id": ticket_id,

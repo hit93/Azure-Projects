@@ -4,8 +4,10 @@ Integration Tests for Phase 4: Workflow Orchestrator, Guardrails, Audit Logging,
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # Setup path so src is importable
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -35,9 +37,16 @@ TRD_REQUIRED_KEYS = {
 
 class TestPhase4Orchestrator(unittest.TestCase):
     def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._audit_patcher = patch(
+            "src.orchestrator.AUDIT_LOG_DIR", Path(self._tmp.name)
+        )
+        self._audit_patcher.start()
         reset_mock_data()
 
     def tearDown(self):
+        self._audit_patcher.stop()
+        self._tmp.cleanup()
         reset_mock_data()
 
     def test_tk01_happy_path_return_and_audit_log(self):

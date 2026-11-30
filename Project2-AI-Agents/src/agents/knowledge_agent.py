@@ -17,6 +17,7 @@ from src.config import (
     AZURE_OPENAI_API_VERSION,
     AZURE_OPENAI_CHAT_DEPLOYMENT,
 )
+from src.observability import add_trace_metadata, traceable
 
 # Topics deliberately excluded from policy documents (TRD 3.2, GR6, ES7)
 UNSUPPORTED_TOPICS = [
@@ -99,12 +100,14 @@ def _heuristic_rank(query: str, documents: List[Dict[str, str]]) -> List[Tuple[D
     return scored
 
 
+@traceable(name="knowledge_agent", run_type="chain")
 def query_knowledge_base(query: str, top_k: int = 3) -> Dict[str, Any]:
     """
     Retrieves grounded answers and citations from the policy knowledge base.
     Uses Cohere Rerank if configured; otherwise falls back to local heuristic ranking.
     Enforces REFUSE_NO_POLICY for ungrounded/unsupported topics.
     """
+    add_trace_metadata(agent="knowledge", model=AZURE_OPENAI_CHAT_DEPLOYMENT, top_k=top_k)
     if not query or not query.strip():
         return {
             "status": "REFUSE_NO_POLICY",

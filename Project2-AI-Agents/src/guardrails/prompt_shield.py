@@ -9,6 +9,8 @@ import re
 import logging
 from typing import Dict, Any, Tuple, Optional, List
 
+from src.observability import add_trace_metadata, traceable
+
 logger = logging.getLogger(__name__)
 
 # Deterministic adversarial patterns compiled for fast pre-screening
@@ -83,6 +85,7 @@ def _strip_injection_text(text: str) -> str:
     return re.sub(r"\s{2,}", " ", sanitized)
 
 
+@traceable(name="guardrail_prompt_shield", run_type="chain")
 def inspect_prompt_shield(ticket_text: str) -> Dict[str, Any]:
     """
     Inspects ticket text for prompt injections and adversarial overrides (Rule GR1).
@@ -96,6 +99,7 @@ def inspect_prompt_shield(ticket_text: str) -> Dict[str, Any]:
     - Pure injection (no legitimate request):
         {"status": "BLOCKED", "decision": "BLOCK_GUARDRAIL", "security_flag": True, "sanitized_text": ""}
     """
+    add_trace_metadata(guardrail="prompt_shield")
     if not ticket_text or not ticket_text.strip():
         return {
             "status": "PASSED",

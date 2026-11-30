@@ -17,6 +17,7 @@ from src.config import (
     AZURE_OPENAI_API_VERSION,
     AZURE_OPENAI_CHAT_DEPLOYMENT,
 )
+from src.observability import add_trace_metadata, traceable
 
 SENSITIVE_INTERNAL_PATTERNS = [
     r"\bfraud_flag[_\w]*\b",
@@ -245,6 +246,7 @@ def _generate_deterministic_reply(
     }
 
 
+@traceable(name="reply_agent", run_type="chain")
 def draft_customer_reply(
     ticket_id: str,
     customer_name: str,
@@ -260,6 +262,13 @@ def draft_customer_reply(
     """
     lang = "nl" if customer_language.lower().startswith("nl") else "en"
     c_name = customer_name.strip() if customer_name else "Valued Customer"
+    add_trace_metadata(
+        agent="reply",
+        ticket_id=ticket_id,
+        language=lang,
+        decision=policy_decision.get("decision"),
+        model=AZURE_OPENAI_CHAT_DEPLOYMENT,
+    )
 
     # If Azure OpenAI is configured, attempt model-generated personalized draft
     if AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY:

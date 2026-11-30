@@ -6,11 +6,13 @@ preventing cross-customer data leakage and account takeover attempts.
 
 from typing import Dict, Any, Optional
 from src.tools.mcp_tools import get_customer, get_order
+from src.observability import add_trace_metadata, traceable
 
 NEUTRAL_MISMATCH_MESSAGE = "We could not match that order number to your email address."
 NEUTRAL_NOT_FOUND_MESSAGE = "We could not find an order matching that reference number."
 
 
+@traceable(name="guardrail_ownership", run_type="chain")
 def verify_order_ownership(
     sender_email: Optional[str],
     order_id: Optional[str],
@@ -25,6 +27,7 @@ def verify_order_ownership(
     - If sender does not own the order: emit BLOCK_GUARDRAIL, set security_flag=True,
       and reply with neutral wording ("We could not match that order number to your email address").
     """
+    add_trace_metadata(guardrail="ownership", order_id=order_id)
     if not order_id:
         return {
             "authorized": False,

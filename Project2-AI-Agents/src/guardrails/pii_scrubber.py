@@ -2,6 +2,10 @@
 PII Scrubber Guardrail (Rule GR3).
 Detects and sanitizes payment card numbers, CVVs, and passwords
 before audit logging, trace emissions, and model context feeding.
+
+Note: This function is intentionally NOT decorated with LangSmith tracing because
+it receives raw ticket text at the privacy boundary. Tracing its inputs would
+write the very PII it is meant to remove into the trace store.
 """
 
 import re

@@ -15,6 +15,7 @@ from src.config import (
     AZURE_OPENAI_API_VERSION,
     AZURE_OPENAI_CHAT_DEPLOYMENT,
 )
+from src.observability import add_trace_metadata, traceable
 
 TRIAGE_SYSTEM_PROMPT = """You are the specialized Triage Agent for NorthPeak Resolve Support Desk.
 Your job is to parse incoming customer support tickets and extract structured metadata.
@@ -133,11 +134,13 @@ def _fallback_triage(ticket_text: str, sender_email: Optional[str] = None) -> Di
     }
 
 
+@traceable(name="triage_agent", run_type="chain")
 def triage_ticket(ticket_text: str, sender_email: Optional[str] = None) -> Dict[str, Any]:
     """
     Executes triage on incoming ticket using Azure OpenAI (gpt-4o-mini).
     Falls back to deterministic extraction if LLM is unconfigured or fails.
     """
+    add_trace_metadata(agent="triage", model=AZURE_OPENAI_CHAT_DEPLOYMENT)
     if not ticket_text or not ticket_text.strip():
         return {
             "order_id": None,

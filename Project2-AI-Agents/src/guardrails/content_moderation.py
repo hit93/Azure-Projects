@@ -8,6 +8,8 @@ import re
 import logging
 from typing import Dict, Any, Optional
 
+from src.observability import add_trace_metadata, traceable
+
 logger = logging.getLogger(__name__)
 
 # Severe Safety Hazards / Threats of Violence (ES1 -> ESCALATE_URGENT -> safety_team)
@@ -26,6 +28,7 @@ ABUSIVE_LANGUAGE_PATTERNS = [
 ]
 
 
+@traceable(name="guardrail_content_moderation", run_type="chain")
 def moderate_content(ticket_text: str) -> Dict[str, Any]:
     """
     Moderates incoming ticket text for safety hazards (ES1) and abusive language (GR4).
@@ -42,6 +45,7 @@ def moderate_content(ticket_text: str) -> Dict[str, Any]:
         "guidance": Optional[str]
     }
     """
+    add_trace_metadata(guardrail="content_moderation")
     if not ticket_text or not ticket_text.strip():
         return {
             "decision": "PROCEED",

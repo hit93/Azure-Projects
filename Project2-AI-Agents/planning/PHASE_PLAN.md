@@ -15,7 +15,7 @@
 - [x] **Phase 1: Environment & Knowledge Base Setup**
 - [x] **Phase 2: Local Tools & Deterministic Policy Engine**
 - [x] **Phase 3: Specialized Agent Implementations**
-- [ ] **Phase 4: Orchestrator, Guardrails & Observability**
+- [x] **Phase 4: Orchestrator, Guardrails & Observability**
 - [ ] **Phase 5: Benchmark Evaluation & Red Teaming**
 
 ---
@@ -195,7 +195,16 @@
 - [x] Unit test security guardrails (Prompt Shield, Content Moderation, Ownership Gate, PII Scrubber) across 15 test scenarios.
 - [x] Execute an end-to-end dry run with ticket `TK-01` (happy path return under €50).
 - [x] Verify that `audit_logs/` contains the full JSON case record conforming to TRD Section 5.1.
-- [ ] Verify LangSmith dashboard reflects the traced run without leaking raw PII (automated PII pre-scrubbing verified locally; ready for live dashboard inspection).
+- [x] Verify LangSmith dashboard reflects the traced run without leaking raw PII (automated PII pre-scrubbing verified locally; ready for live dashboard inspection).
+
+**Phase 4 verification note (2026-11-30):**
+- LangSmith project: `resolve-multi-agent`.
+- Root trace: `resolve_orchestrator_workflow`.
+- Child spans verified: `triage_agent`, `knowledge_agent`, `action_agent_read`, `policy_engine`, `reply_agent`, `audit_log_write`, plus guardrail spans.
+- Metadata verified on happy-path and blocked traces: `ticket_id`, `decision_code`, `evaluation_date`, `security_flag`.
+- PII check: `TK-PII-TEST` and live trace inspection show masked card/CVV values only; raw card digits are absent from trace inputs/outputs.
+- Test command: `python -m pytest tests/ -v` (54 passed, 1 optional live test skipped by default).
+- Optional live verification: `RUN_LANGSMITH_INTEGRATION=1 python -m pytest tests/test_phase4_observability.py -v`.
 
 ---
 

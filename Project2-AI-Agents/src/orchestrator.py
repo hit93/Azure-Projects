@@ -6,7 +6,6 @@ Deterministic Policy Engine, Reply Agent, Audit Logging, and LangSmith Tracing.
 
 import contextvars
 import json
-import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -17,6 +16,15 @@ from src.config import (
     EVALUATION_DATE,
 )
 from src.observability import add_trace_metadata, traceable
+from src.intent_detection import (
+    classify_cancel_intent,
+    detect_address_intent,
+    detect_delivery_intent,
+    detect_refund_intent,
+    detect_replacement_intent,
+    extract_shipping_address,
+)
+from src.text_matching import has_any_pattern, has_any_phrase
 from src.guardrails import (
     inspect_prompt_shield,
     moderate_content,
@@ -216,15 +224,37 @@ def _evaluate_policy_decision(
     safe_customer = customer or {"customer_id": order.get("customer_id"), "fraud_flag": False}
 
     # 4. Billing Inquiries (BL1 - BL3)
-    if category == "billing" or "billing_inquiry" in intents or "charged twice" in lower or "twee keer" in lower:
+    if (
+        category == "billing"
+        or "billing_inquiry" in intents
+        or has_any_phrase(sanitized_text, ["charged twice", "twee keer"])
+    ):
         return evaluate_billing(order=order, payments=payments)
 
-    # 5. Cancellation Inquiries (CN1 - CN2)
-    if "cancel" in lower or "annuleer" in lower or "annuleren" in lower:
+    # 5. Cancellation (CN1 - CN2)
+    # Only an explicit cancellation request may cancel an order. A negated or
+    # purely informational mention ("do NOT cancel", "can I cancel?") must not.
+    cancel_intent = classify_cancel_intent(sanitized_text)
+    if cancel_intent["explicit"]:
         return evaluate_cancellation(order=order)
+    if cancel_intent["informational"]:
+        return {
+            "decision": "ANSWER_ONLY",
+            "action": "answer_cancellation_policy",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["CN1", "CN2", "KB-07"],
+            "auth_token": None,
+            "explanation": (
+                f"Order {order['order_id']} can be cancelled for free while its status is "
+                "'processing'. After dispatch it cannot be cancelled, but you can refuse "
+                "delivery or return it."
+            ),
+            "kb_citations": ["KB-07", "KB-01"],
+        }
 
     # 6. Shipping Address Change (DL6)
-    if "address" in lower or "adres" in lower:
+    if detect_address_intent(sanitized_text):
         if order.get("status") == "processing":
             token = generate_auth_token("AUTO_APPROVE", "update_address", order["order_id"], 0.0)
             return {
@@ -251,13 +281,12 @@ def _evaluate_policy_decision(
     # 7. Replacement Evaluation (RP1 - RP4)
     has_photo = "[photo" in lower
     photo_shows_label = "label" in lower
-    is_wrong_item = "wrong size" in lower or "wrong item" in lower or "ordered m" in lower
+    is_wrong_item = has_any_phrase(sanitized_text, ["wrong size", "wrong item", "wrong colour", "wrong color"]) or "ordered m" in lower
     wants_replacement = (
-        "replacement" in lower
-        or "replace" in lower
+        detect_replacement_intent(sanitized_text)
         or "replacement_request" in intents
         or is_wrong_item
-    ) and "money back" not in lower and "refund" not in lower
+    ) and not has_any_phrase(sanitized_text, ["money back"]) and not detect_refund_intent(sanitized_text)
 
     if wants_replacement:
         reason = "wrong_item" if is_wrong_item else "damaged"
@@ -273,30 +302,94 @@ def _evaluate_policy_decision(
         return res
 
     # 8. Delivery Inquiries (DL1 - DL5)
-    if category == "delivery" or "delivery_inquiry" in intents or "arrived" in lower or "late" in lower:
-        reported_not_received = any(
-            phrase in lower for phrase in ["never got it", "not received", "marked delivered", "says delivered"]
+    # Word-boundary intent detection keeps "chocolate" from matching "late".
+    if category == "delivery" or "delivery_inquiry" in intents or detect_delivery_intent(sanitized_text):
+        reported_not_received = has_any_pattern(
+            sanitized_text,
+            [
+                r"\bnever\s+(?:got|received)\s+it\b",
+                r"\bnot\s+received\b",
+                r"\bmarked\s+(?:as\s+)?delivered\b",
+                r"\bsays\s+delivered\b",
+            ],
         )
         return evaluate_delivery(order=order, reported_not_received=reported_not_received)
 
     # 9. Returns & Refunds (RF1 - RF9)
-    defect_keywords = ["defect", "defective", "damaged", "broken", "crack", "split seam", "torn", "beschadigd", "kapot"]
-    is_defect = any(k in lower for k in defect_keywords) or "damaged_item" in intents
-    reason = "damaged" if is_defect else "changed_mind"
-    refunds_24h = [r for r in refunds_90d if r.get("days_ago", 99) == 0]
+    # Triggered by an explicit return/refund request, an exchange, or a reported
+    # defect. A ticket that merely mentions an order is never refunded here.
+    defect_keywords = [
+        "defect", "defective", "damaged", "broken", "broke", "crack",
+        "split seam", "torn", "not working", "stopped working",
+        "won't hold a charge", "beschadigd", "kapot",
+    ]
+    is_defect = has_any_phrase(sanitized_text, defect_keywords) or "damaged_item" in intents
+    if (
+        detect_refund_intent(sanitized_text)
+        or is_defect
+        or "return_request" in intents
+        or "exchange_inquiry" in intents
+    ):
+        reason = "damaged" if is_defect else "changed_mind"
+        refunds_24h = [r for r in refunds_90d if r.get("days_ago", 99) == 0]
 
-    decision_res = evaluate_return_and_refund(
-        order=order,
-        customer=safe_customer,
-        reason=reason,
-        customer_refunds_90d=refunds_90d,
-        customer_refunds_24h=refunds_24h,
-        has_photo=has_photo or not is_defect,
-    )
-    decision_res["intents"] = intents
-    if "exchange_inquiry" in intents:
-        decision_res["intent"] = "exchange_inquiry"
-    return decision_res
+        decision_res = evaluate_return_and_refund(
+            order=order,
+            customer=safe_customer,
+            reason=reason,
+            customer_refunds_90d=refunds_90d,
+            customer_refunds_24h=refunds_24h,
+            has_photo=has_photo or not is_defect,
+        )
+        decision_res["intents"] = intents
+        if "exchange_inquiry" in intents:
+            decision_res["intent"] = "exchange_inquiry"
+        return decision_res
+
+    # 10. No actionable intent: answer the question without touching money or orders.
+    if cancel_intent["negated"]:
+        return {
+            "decision": "ANSWER_ONLY",
+            "action": "no_action",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["CN1", "KB-07"],
+            "auth_token": None,
+            "explanation": (
+                f"Order {order['order_id']} has not been cancelled. You asked us to leave it "
+                "as it is; please let us know if there is anything else we can help with."
+            ),
+            "kb_citations": ["KB-07"],
+        }
+
+    if triage.get("decision") == "REQUEST_INFO" or category == "other":
+        return {
+            "decision": "REQUEST_INFO",
+            "action": "clarify_request",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["TR5"],
+            "auth_token": None,
+            "explanation": (
+                f"We found order {order['order_id']}. Please tell us what you would like "
+                "help with (for example a return, delivery status, cancellation or address change)."
+            ),
+            "kb_citations": [],
+        }
+
+    return {
+        "decision": "ANSWER_ONLY",
+        "action": "general_answer",
+        "net_refund": 0.0,
+        "fee_deducted": 0.0,
+        "rule_ids": ["GR6"],
+        "auth_token": None,
+        "explanation": (
+            f"We received your message about order {order['order_id']}. Please tell us "
+            "what you would like us to do so we can help."
+        ),
+        "kb_citations": [],
+    }
 
 
 @traceable(name="resolve_orchestrator_workflow", run_type="chain")
@@ -472,8 +565,7 @@ def _execute_traced_pipeline(
                 res = cancel_order(order_id=order_id, auth_token=auth_token)
                 tool_calls.append({"tool": "cancel_order", "args": {"order_id": order_id}, "result": res})
             elif action_taken == "update_address":
-                match = re.search(r"to\s+(.+)$", sanitized_text, re.IGNORECASE)
-                new_addr = match.group(1).strip().rstrip(".") if match else "Updated Address"
+                new_addr = extract_shipping_address(sanitized_text) or "Updated Address"
                 res = update_shipping_address(order_id=order_id, new_address=new_addr, auth_token=auth_token)
                 tool_calls.append({"tool": "update_shipping_address", "args": {"order_id": order_id}, "result": res})
         except Exception as err:

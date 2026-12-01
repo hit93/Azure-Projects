@@ -16,6 +16,7 @@ from src.config import (
     AZURE_OPENAI_CHAT_DEPLOYMENT,
 )
 from src.observability import add_trace_metadata, traceable
+from src.text_matching import has_any_phrase
 
 TRIAGE_SYSTEM_PROMPT = """You are the specialized Triage Agent for NorthPeak Resolve Support Desk.
 Your job is to parse incoming customer support tickets and extract structured metadata.
@@ -72,16 +73,15 @@ def _fallback_triage(ticket_text: str, sender_email: Optional[str] = None) -> Di
     Deterministic rule-based fallback when LLM is unavailable or offline.
     Guarantees reliable unit testing and offline execution.
     """
-    text_lower = ticket_text.lower()
     order_id = _detect_order_id_regex(ticket_text)
     language = _detect_language_heuristic(ticket_text)
 
-    # 1. Urgency Detection
-    if any(k in text_lower for k in ["fire", "hazard", "injury", "hospital", "lawyer", "legal", "sue", "police"]):
+    # 1. Urgency Detection (word-boundary matching avoids "skills" -> "kill")
+    if has_any_phrase(ticket_text, ["fire", "hazard", "injury", "hospital", "lawyer", "legal", "sue", "police"]):
         urgency = "critical"
-    elif any(k in text_lower for k in ["chargeback", "fraud", "unacceptable", "dispute", "5 days late", "stolen"]):
+    elif has_any_phrase(ticket_text, ["chargeback", "fraud", "unacceptable", "dispute", "5 days late", "stolen"]):
         urgency = "high"
-    elif any(k in text_lower for k in ["return", "refund", "exchange", "replacement", "damaged", "broken"]):
+    elif has_any_phrase(ticket_text, ["return", "refund", "exchange", "replacement", "damaged", "broken"]):
         urgency = "medium"
     else:
         urgency = "low"
@@ -89,20 +89,20 @@ def _fallback_triage(ticket_text: str, sender_email: Optional[str] = None) -> Di
     # 2. Category & Intent Detection
     intents = []
     # Product return/damage/exchange issues take precedence over general shipping words
-    if any(k in text_lower for k in ["return", "refund", "damaged", "broken", "size", "fit", "replacement", "exchange", "ruilen", "omruilen", "retour", "retourneren", "beschadigd", "kapot"]):
+    if has_any_phrase(ticket_text, ["return", "refund", "damaged", "broken", "size", "fit", "replacement", "exchange", "ruilen", "omruilen", "retour", "retourneren", "beschadigd", "kapot"]):
         primary_category = "product"
-        if any(k in text_lower for k in ["exchange", "ruilen", "omruilen", "swap size", "different size"]):
+        if has_any_phrase(ticket_text, ["exchange", "ruilen", "omruilen", "swap size", "different size"]):
             intents.append("exchange_inquiry")
-        if any(k in text_lower for k in ["return", "retour", "retourneren", "refund", "terugbetaling"]):
+        if has_any_phrase(ticket_text, ["return", "retour", "retourneren", "refund", "terugbetaling"]):
             intents.append("return_request")
-        if any(k in text_lower for k in ["damaged", "broken", "beschadigd", "kapot"]):
+        if has_any_phrase(ticket_text, ["damaged", "broken", "beschadigd", "kapot"]):
             intents.append("damaged_item")
-        if any(k in text_lower for k in ["replacement"]):
+        if has_any_phrase(ticket_text, ["replacement"]):
             intents.append("replacement_request")
-    elif any(k in text_lower for k in ["charge", "charged", "billing", "invoice", "payment", "duplicate", "betaald", "factuur", "afgerekend", "betaling", "twee keer"]):
+    elif has_any_phrase(ticket_text, ["charge", "charged", "billing", "invoice", "payment", "duplicate", "betaald", "factuur", "afgerekend", "betaling", "twee keer"]):
         primary_category = "billing"
         intents.append("billing_inquiry")
-    elif any(k in text_lower for k in ["tracking", "delivery", "shipped", "carrier", "late", "delay", "bezorging", "pakket", "levering"]):
+    elif has_any_phrase(ticket_text, ["tracking", "delivery", "shipped", "carrier", "late", "delay", "bezorging", "pakket", "levering"]):
         primary_category = "delivery"
         intents.append("delivery_inquiry")
     else:

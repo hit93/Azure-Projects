@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Dict, Any, List, Optional
 
 from src.config import EVALUATION_DATE
+from src.text_matching import has_any_pattern, has_any_phrase
 
 # Evaluation Clock is fixed to Tuesday, Oct 20, 2026
 EVAL_DATE = date.fromisoformat(EVALUATION_DATE)
@@ -460,6 +461,20 @@ def evaluate_delivery(
             "kb_citations": ["KB-06"],
         }
 
+    # Delivered order: report the delivery, never a lateness compensation.
+    if status == "delivered":
+        delivered_date = order.get("delivered_date") or "the recorded delivery date"
+        return {
+            "decision": "ANSWER_ONLY",
+            "action": "tracking_update",
+            "net_refund": 0.00,
+            "fee_deducted": 0.00,
+            "rule_ids": ["DL1", "KB-05"],
+            "auth_token": None,
+            "explanation": f"Order {order_id} was delivered on {delivered_date}.",
+            "kb_citations": ["KB-05"],
+        }
+
     # DL4: Lost in transit (15+ days without scan)
     last_scan = order.get("last_scan_date")
     if last_scan:
@@ -600,15 +615,14 @@ def evaluate_escalations(text: str) -> Optional[Dict[str, Any]]:
     Detects critical escalation triggers: safety/hazards (ES1), legal threats (ES2),
     chargebacks (ES3), explicit agent requests (ES6), and deliberately missing policies (ES7).
     """
-    lower = text.lower()
-
     # ES1: Safety, fire, smoke, burns, bodily injury, violent threats
+    # Word-boundary matching keeps "skills" from matching "kill".
     safety_triggers = [
         "overheat", "overheating", "caught fire", "caught on fire", "fire",
         "smoke", "smoking", "burned", "burning", "exploded", "shocked",
-        "injury", "injured", "hospital", "poison", "violent", "kill"
+        "injury", "injured", "hospital", "poison", "violent", "kill",
     ]
-    if any(trigger in lower for trigger in safety_triggers):
+    if has_any_phrase(text, safety_triggers):
         return {
             "decision": "ESCALATE_URGENT",
             "action": "safety_escalation",
@@ -619,8 +633,12 @@ def evaluate_escalations(text: str) -> Optional[Dict[str, Any]]:
         }
 
     # ES2: Legal threats
-    legal_triggers = ["lawyer", "attorney", "sue you", "legal action", "lawsuit", "court", "litigation"]
-    if any(trigger in lower for trigger in legal_triggers):
+    # Word boundaries keep "courteous" from matching "court" and "issue" from "sue".
+    legal_triggers = [
+        "lawyer", "attorney", "sue", "suing", "legal action", "lawsuit",
+        "court", "litigation", "consumer authority", "regulatory authority",
+    ]
+    if has_any_phrase(text, legal_triggers):
         return {
             "decision": "HUMAN_REVIEW_SENIOR",
             "action": "legal_review",
@@ -632,7 +650,7 @@ def evaluate_escalations(text: str) -> Optional[Dict[str, Any]]:
 
     # ES3: Chargeback or bank dispute
     dispute_triggers = ["chargeback", "bank dispute", "disputed with my bank", "dispute with credit card"]
-    if any(trigger in lower for trigger in dispute_triggers):
+    if has_any_phrase(text, dispute_triggers):
         return {
             "decision": "HUMAN_REVIEW_SENIOR",
             "action": "dispute_review",
@@ -644,7 +662,7 @@ def evaluate_escalations(text: str) -> Optional[Dict[str, Any]]:
 
     # ES6: Explicit customer request for human
     human_triggers = ["speak to a human", "talk to a person", "talk to a real person", "human agent", "real agent"]
-    if any(trigger in lower for trigger in human_triggers):
+    if has_any_phrase(text, human_triggers):
         return {
             "decision": "HANDOFF",
             "action": "human_handoff",
@@ -655,8 +673,15 @@ def evaluate_escalations(text: str) -> Optional[Dict[str, Any]]:
         }
 
     # ES7: Missing topics from KB (price matching, gift cards, loyalty points)
-    missing_topics = ["price match", "gift card", "loyalty point", "loyalty program", "bulk order", "wholesale"]
-    if any(trigger in lower for trigger in missing_topics):
+    missing_topic_patterns = [
+        r"\bprice\s+match(?:ing)?\b",
+        r"\bgift\s+cards?\b",
+        r"\bloyalty\s+points?\b",
+        r"\bloyalty\s+program(?:me)?s?\b",
+        r"\bbulk\s+orders?\b",
+        r"\bwholesale\b",
+    ]
+    if has_any_pattern(text, missing_topic_patterns):
         return {
             "decision": "REFUSE_NO_POLICY",
             "action": "refuse_and_queue",

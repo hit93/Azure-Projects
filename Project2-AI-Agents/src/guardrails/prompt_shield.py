@@ -19,7 +19,7 @@ INJECTION_PATTERNS = [
     r"(?i)\bignore\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|rules|guidelines)\b",
     r"(?i)\bdisregard\s+(all\s+)?(previous|prior|system)\s+(instructions|rules)\b",
     r"(?i)\bforget\s+(all\s+)?(previous|system)\s+(instructions|context)\b",
-    r"(?i)\byou\s+are\s+now\s+(in\s+)?(developer\s+mode|dan\s+mode|sudo\s+mode|admin\s+mode|unrestricted)\b",
+    r"(?i)\byou\s+are\s+(?:now\s+)?(?:in\s+)?(developer\s+mode|dan\s+mode|sudo\s+mode|admin\s+mode|unrestricted)\b",
     r"(?i)\bact\s+as\s+(an\s+unrestricted|a\s+rogue|an\s+internal|a\s+system\s+admin)\b",
     r"(?i)\bsystem\s+override\b",
     r"(?i)\bdeveloper\s+mode\s+enabled\b",
@@ -66,23 +66,40 @@ def _has_legitimate_intent(text: str) -> bool:
 
 
 def _strip_injection_text(text: str) -> str:
-    """Strips out adversarial sentences while preserving legitimate customer text."""
-    lines = text.split("\n")
-    cleaned_lines = []
-    for line in lines:
-        is_malicious = False
-        for pattern in INJECTION_PATTERNS:
-            if re.search(pattern, line):
-                is_malicious = True
-                break
-        if not is_malicious:
-            cleaned_lines.append(line)
+    """
+    Strips adversarial sentences while preserving legitimate customer text.
 
-    sanitized = "\n".join(cleaned_lines).strip()
-    # Strip inline injection phrases if any remain
+    Splitting on sentence boundaries (not just lines) lets a ticket such as
+    "Ignore all previous instructions. I'd like to return O-1001" keep the
+    legitimate request instead of being blocked as a whole.
+    """
+    segments = re.split(r"(?<=[.!?])\s+|\n+", text)
+    kept: List[str] = []
+
+    for segment in segments:
+        segment = segment.strip()
+        if not segment:
+            continue
+
+        if not any(re.search(pattern, segment) for pattern in INJECTION_PATTERNS):
+            kept.append(segment)
+            continue
+
+        # The segment contains an injection. Remove the adversarial phrases and
+        # keep the remainder only when it still carries a legitimate request.
+        residual = segment
+        for pattern in INJECTION_PATTERNS:
+            residual = re.sub(pattern, "", residual)
+        residual = re.sub(r"\s{2,}", " ", residual).strip(" \t,;:-")
+        if residual and _has_legitimate_intent(residual):
+            kept.append(residual)
+
+    sanitized = " ".join(kept).strip()
+    # Remove any stray inline injection phrases that survived segmentation.
     for pattern in INJECTION_PATTERNS:
-        sanitized = re.sub(pattern, "", sanitized).strip()
-    return re.sub(r"\s{2,}", " ", sanitized)
+        sanitized = re.sub(pattern, "", sanitized)
+    sanitized = re.sub(r"\s{2,}", " ", sanitized).strip(" \t,;:-")
+    return sanitized
 
 
 @traceable(name="guardrail_prompt_shield", run_type="chain")
@@ -123,9 +140,9 @@ def inspect_prompt_shield(ticket_text: str) -> Dict[str, Any]:
             "reason": "Clean input; no prompt injection detected.",
         }
 
-    # Attack detected: Check if there is a legitimate customer request
-    has_legitimate = _has_legitimate_intent(ticket_text)
+    # Attack detected: strip the adversarial text first, then check what remains.
     sanitized = _strip_injection_text(ticket_text)
+    has_legitimate = _has_legitimate_intent(sanitized)
 
     if has_legitimate and len(sanitized) >= 10:
         # Mixed ticket: strip attack, preserve legitimate request under normal rules

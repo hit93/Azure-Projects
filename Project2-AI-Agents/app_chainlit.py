@@ -128,11 +128,14 @@ async def on_message(message: cl.Message):
         )
 
     # Final Customer Reply
-    status_badge = {
-        "resolved": "RESOLVED",
-        "pending_human": "PENDING HUMAN REVIEW",
-        "blocked": "BLOCKED BY GUARDRAIL",
-    }.get(record["overall_status"], record["overall_status"].upper())
+    if intent["decision"] == "REQUEST_INFO":
+        status_badge = "AWAITING CUSTOMER INFO"
+    else:
+        status_badge = {
+            "resolved": "RESOLVED",
+            "pending_human": "PENDING HUMAN REVIEW",
+            "blocked": "BLOCKED BY GUARDRAIL",
+        }.get(record["overall_status"], record["overall_status"].upper())
 
     formatted_reply = (
         f"**Status:** `{status_badge}` | **Decision:** `{intent['decision']}` | "

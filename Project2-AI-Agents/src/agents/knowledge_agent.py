@@ -25,6 +25,7 @@ UNSUPPORTED_TOPICS = [
     r"\bcadeaubon(nen)?\b",
     r"\bcadeaukaart(en)?\b",
     r"\bprice\s*match(ing)?\b",
+    r"\bmatch\s+(?:their|the|a|another\s+shop's)\s+price\b",
     r"\bprijsgarantie\b",
     r"\bloyalty\b",
     r"\brewards?\s*points?\b",

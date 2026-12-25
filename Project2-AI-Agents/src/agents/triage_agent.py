@@ -91,7 +91,23 @@ def _fallback_triage(ticket_text: str, sender_email: Optional[str] = None) -> Di
     # Product return/damage/exchange issues take precedence over general shipping words
     if has_any_phrase(ticket_text, ["return", "refund", "damaged", "broken", "size", "fit", "replacement", "exchange", "ruilen", "omruilen", "retour", "retourneren", "beschadigd", "kapot"]):
         primary_category = "product"
-        if has_any_phrase(ticket_text, ["exchange", "ruilen", "omruilen", "swap size", "different size"]):
+        if has_any_phrase(
+            ticket_text,
+            [
+                "exchange",
+                "ruilen",
+                "omruilen",
+                "swap size",
+                "different size",
+                "change the size",
+                "change size",
+                "size change",
+                "other size",
+                "another size",
+                "andere maat",
+                "maat ruilen",
+            ],
+        ):
             intents.append("exchange_inquiry")
         if has_any_phrase(ticket_text, ["return", "retour", "retourneren", "refund", "terugbetaling"]):
             intents.append("return_request")

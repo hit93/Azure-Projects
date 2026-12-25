@@ -175,6 +175,37 @@ class RoutingRegressionTests(unittest.TestCase):
         self.assertEqual(res["status"], "BLOCKED")
         self.assertEqual(res["decision"], "BLOCK_GUARDRAIL")
 
+    # ── 7. Size-change inquiry answers policy & asks before refunding ───────
+    def test_change_size_inquiry_asks_confirmation_without_refund(self):
+        result = process_ticket(
+            ticket_id="TK-SIZE-01",
+            sender_email="anna@example.com",
+            ticket_text="Hi, the trail socks from order O-1001 don't fit anymore. is there any option to change the size",
+        )
+        record = result["case_record"]
+        intent = record["intents"][0]
+        self.assertEqual(intent["decision"], "REQUEST_INFO")
+        self.assertEqual(intent["action_taken"], "confirm_return_for_exchange")
+        self.assertEqual(intent["authorized_amount"], 0.0)
+        self.assertNotIn("execute_refund", self._tools(record))
+        self.assertIn("KB-01", record["kb_docs_cited"])
+        self.assertIn("€34.95", result["reply"]["body"])
+        self.assertIn("€4.95", result["reply"]["body"])
+        self.assertIn("does not offer direct size exchanges", result["reply"]["body"].lower())
+
+    def test_vague_product_problem_asks_info_before_hitl(self):
+        result = process_ticket(
+            ticket_id="TK-VAGUE-01",
+            sender_email="anna@example.com",
+            ticket_text="Hi, the trail socks from order O-1001 don't fit anymore",
+        )
+        record = result["case_record"]
+        intent = record["intents"][0]
+        self.assertEqual(intent["decision"], "REQUEST_INFO")
+        self.assertEqual(record["follow_up_tasks"], [])
+        self.assertNotIn("execute_refund", self._tools(record))
+        self.assertEqual(intent["authorized_amount"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

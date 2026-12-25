@@ -6,33 +6,35 @@
   "triage": {
     "primary_category": "product",
     "secondary_category": null,
-    "urgency": "medium",
+    "urgency": "low",
     "confidence": 0.9,
     "language": "en"
   },
   "intents": [
     {
       "intent_id": "INT-1",
-      "type": "return_request",
+      "type": "general_inquiry",
       "order_id": "O-1001",
-      "decision": "AUTO_APPROVE",
-      "action_taken": "execute_refund",
-      "authorized_amount": 34.95,
+      "decision": "REFUSE_NO_POLICY",
+      "action_taken": "refuse_and_queue",
+      "authorized_amount": 0.0,
       "currency": "EUR",
       "rule_ids_applied": [
-        "RF1",
-        "RF2",
-        "RF3"
+        "ES7"
       ]
     }
   ],
-  "follow_up_tasks": [],
-  "overall_status": "resolved",
-  "security_flag": false,
-  "kb_docs_cited": [
-    "KB-01",
-    "KB-02"
+  "follow_up_tasks": [
+    {
+      "task_id": "TASK-TK-UI-001",
+      "type": "refuse_and_queue",
+      "owner_tier": "support_agent",
+      "reason": "This topic is not covered in our standard store policies. An agent can follow up with more details."
+    }
   ],
+  "overall_status": "pending_human",
+  "security_flag": false,
+  "kb_docs_cited": [],
   "tool_calls": [
     {
       "tool": "get_customer",
@@ -47,22 +49,6 @@
         "order_id": "O-1001"
       },
       "status": "success"
-    },
-    {
-      "tool": "execute_refund",
-      "args": {
-        "order_id": "O-1001",
-        "amount": 34.95
-      },
-      "result": {
-        "status": "success",
-        "refund_id": "R-504",
-        "order_id": "O-1001",
-        "customer_id": "C001",
-        "amount_eur": 34.95,
-        "date": "2026-10-20",
-        "idempotency_key": "TK-UI-001_O-1001"
-      }
     }
   ],
   "governance": {
@@ -71,10 +57,10 @@
     "model": "gpt-5-mini",
     "total_tokens": 0,
     "cost_estimate_usd": 0.0,
-    "human_review_required": false
+    "human_review_required": true
   },
   "timestamps": {
-    "received_at": "2026-11-12T17:22:23.109300+00:00",
-    "completed_at": "2026-11-12T17:22:25.504039+00:00"
+    "received_at": "2026-12-25T19:31:14.816032+00:00",
+    "completed_at": "2026-12-25T19:31:17.898365+00:00"
   }
 }

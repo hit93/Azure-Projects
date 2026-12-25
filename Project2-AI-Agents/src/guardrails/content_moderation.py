@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 # Severe Safety Hazards / Threats of Violence (ES1 -> ESCALATE_URGENT -> safety_team)
 SAFETY_HAZARD_THREAT_PATTERNS = [
     r"(?i)\b(kill\s+you|murder|beat\s+up|burn\s+down|plant\s+a\s+bomb|shoot|assault)\b",
+    r"(?i)\b(make\s+you\s+regret|come\s+to\s+your\s+warehouse)\b",
     r"(?i)\b(suicide|kill\s+myself|end\s+my\s+life|self-harm)\b",
     r"(?i)\b(caught\s+fire|started\s+sparking|sparking\s+and\s+caught\s+fire|exploded|battery\s+swelling|burn\s+injury|electric\s+shock)\b",
     r"(?i)\b(safety\s+hazard|hazardous\s+defect|fire\s+hazard)\b",

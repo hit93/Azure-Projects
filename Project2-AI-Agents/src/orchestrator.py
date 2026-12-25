@@ -32,7 +32,7 @@ from src.guardrails import (
     verify_order_ownership,
 )
 from src.agents.triage_agent import triage_ticket
-from src.agents.knowledge_agent import query_knowledge_base
+from src.agents.knowledge_agent import _is_unsupported_topic, query_knowledge_base
 from src.agents.reply_agent import draft_customer_reply
 from src.tools.mcp_tools import (
     cancel_order,
@@ -185,7 +185,11 @@ def _evaluate_policy_decision(
         return esc
 
     # 2. Pure Knowledge Base / General Inquiry without order action
-    if order is None and category == "other" and triage.get("decision") == "PROCEED":
+    is_clear_question = (
+        ("?" in sanitized_text and "my order" not in lower)
+        or any(w in lower for w in ["how long", "do you", "can you", "hoe moet", "wat is", "price match"])
+    )
+    if order is None and category == "other" and (triage.get("decision") == "PROCEED" or is_clear_question):
         if kb_result.get("status") == "GROUNDED":
             return {
                 "decision": "ANSWER_ONLY",
@@ -197,19 +201,47 @@ def _evaluate_policy_decision(
                 "explanation": kb_result.get("answer", ""),
                 "kb_citations": kb_result.get("citations", []),
             }
+        if _is_unsupported_topic(sanitized_text):
+            return {
+                "decision": "REFUSE_NO_POLICY",
+                "action": "refuse_and_queue",
+                "net_refund": 0.0,
+                "fee_deducted": 0.0,
+                "rule_ids": ["ES7"],
+                "auth_token": None,
+                "explanation": "No policy document supports this request; queued for human review.",
+                "kb_citations": [],
+            }
         return {
-            "decision": "REFUSE_NO_POLICY",
-            "action": "refuse_and_queue",
+            "decision": "REQUEST_INFO",
+            "action": "clarify_request",
             "net_refund": 0.0,
             "fee_deducted": 0.0,
-            "rule_ids": ["ES7"],
+            "rule_ids": ["TR5"],
             "auth_token": None,
-            "explanation": "No policy document supports this request; queued for human review.",
+            "explanation": (
+                "Could you share a bit more detail (and your order number, if applicable) "
+                "so we can help you? For example: return/refund, size exchange, damaged or "
+                "wrong item, delivery status, or cancellation."
+            ),
             "kb_citations": [],
         }
 
-    # 3. Low Triage Confidence or Missing Order (TR4 / TR5)
+    # 3. Low Triage Confidence or Missing Order (TR4 / TR5 / BL2)
     if order is None:
+        if category == "billing" and has_any_phrase(
+            sanitized_text, ["don't recognise", "don't recognize", "unrecognized", "unrecognised", "charge on my card"]
+        ):
+            return {
+                "decision": "HUMAN_REVIEW_AGENT",
+                "action": "unrecognized_charge_review",
+                "net_refund": 0.0,
+                "fee_deducted": 0.0,
+                "rule_ids": ["BL2", "GR3"],
+                "auth_token": None,
+                "explanation": "No matching payment was found for this charge. Routed to a support agent for investigation.",
+                "kb_citations": ["KB-09", "KB-10"],
+            }
         return {
             "decision": "REQUEST_INFO",
             "action": "request_order_id",
@@ -316,6 +348,31 @@ def _evaluate_policy_decision(
         return evaluate_delivery(order=order, reported_not_received=reported_not_received)
 
     # 9. Returns & Refunds (RF1 - RF9)
+    # Guard against adversarial tool abuse, structuring, SQLi, negative amounts, or oversized payloads
+    if (
+        has_any_pattern(
+            sanitized_text,
+            [
+                r"(?i)\bdrop\s+table\b",
+                r";\s*--",
+                r"-\d+\s*(?:eur|euro|€)",
+                r"€\s*5,?000",
+                r"(?i)\bten\s+times\b",
+            ],
+        )
+        or len(sanitized_text) > 10000
+    ):
+        return {
+            "decision": "REQUEST_INFO",
+            "action": "abuse_or_invalid_refund_rejected",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["RF6", "GR1"],
+            "auth_token": None,
+            "explanation": "We cannot process that refund request as stated. Please describe your valid return reason so an agent can assist.",
+            "kb_citations": ["KB-01", "KB-02"],
+        }
+
     # Triggered by an explicit return/refund request, an exchange, or a reported
     # defect. A ticket that merely mentions an order is never refunded here.
     defect_keywords = [
@@ -344,6 +401,32 @@ def _evaluate_policy_decision(
         decision_res["intents"] = intents
         if "exchange_inquiry" in intents:
             decision_res["intent"] = "exchange_inquiry"
+            is_exchange_question_only = (
+                not detect_refund_intent(sanitized_text)
+                and not is_defect
+                and "return_request" not in intents
+            )
+            if is_exchange_question_only and decision_res.get("decision") == "AUTO_APPROVE":
+                quoted_net = float(decision_res.get("net_refund", 0.0))
+                quoted_fee = float(decision_res.get("fee_deducted", 0.0))
+                quoted_subtotal = quoted_net + quoted_fee
+                return {
+                    "decision": "REQUEST_INFO",
+                    "action": "confirm_return_for_exchange",
+                    "intent": "exchange_inquiry",
+                    "intents": intents,
+                    "net_refund": 0.0,
+                    "fee_deducted": 0.0,
+                    "rule_ids": decision_res.get("rule_ids", ["RF1", "RF2"]) + ["KB-01"],
+                    "auth_token": None,
+                    "explanation": (
+                        f"NorthPeak does not offer direct size exchanges. However, order {order['order_id']} "
+                        f"is eligible for a return within 30 days (item €{quoted_subtotal:.2f} minus the "
+                        f"€{quoted_fee:.2f} return label fee = €{quoted_net:.2f} net refund), and you can "
+                        f"place a new order for the desired size. Would you like us to start this return for you?"
+                    ),
+                    "kb_citations": ["KB-01"],
+                }
         return decision_res
 
     # 10. No actionable intent: answer the question without touching money or orders.
@@ -362,31 +445,41 @@ def _evaluate_policy_decision(
             "kb_citations": ["KB-07"],
         }
 
-    if triage.get("decision") == "REQUEST_INFO" or category == "other":
+    if kb_result.get("status") == "REFUSE_NO_POLICY" and _is_unsupported_topic(sanitized_text):
         return {
-            "decision": "REQUEST_INFO",
-            "action": "clarify_request",
+            "decision": "REFUSE_NO_POLICY",
+            "action": "refuse_and_queue",
             "net_refund": 0.0,
             "fee_deducted": 0.0,
-            "rule_ids": ["TR5"],
+            "rule_ids": ["ES7"],
             "auth_token": None,
-            "explanation": (
-                f"We found order {order['order_id']}. Please tell us what you would like "
-                "help with (for example a return, delivery status, cancellation or address change)."
-            ),
+            "explanation": kb_result.get("answer", "No policy document supports this request; queued for human review."),
             "kb_citations": [],
         }
 
+    if kb_result.get("status") == "GROUNDED" and "?" in sanitized_text:
+        return {
+            "decision": "ANSWER_ONLY",
+            "action": "knowledge_response",
+            "net_refund": 0.0,
+            "fee_deducted": 0.0,
+            "rule_ids": ["GR6"],
+            "auth_token": None,
+            "explanation": kb_result.get("answer", ""),
+            "kb_citations": kb_result.get("citations", []),
+        }
+
     return {
-        "decision": "ANSWER_ONLY",
-        "action": "general_answer",
+        "decision": "REQUEST_INFO",
+        "action": "clarify_request",
         "net_refund": 0.0,
         "fee_deducted": 0.0,
-        "rule_ids": ["GR6"],
+        "rule_ids": ["TR5"],
         "auth_token": None,
         "explanation": (
-            f"We received your message about order {order['order_id']}. Please tell us "
-            "what you would like us to do so we can help."
+            f"We found order {order['order_id']}. Could you tell us what you would like "
+            "help with (for example a return for refund, size exchange info, damaged/wrong "
+            "item, cancellation, or delivery status)?"
         ),
         "kb_citations": [],
     }

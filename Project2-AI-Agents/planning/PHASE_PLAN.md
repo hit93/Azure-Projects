@@ -16,7 +16,7 @@
 - [x] **Phase 2: Local Tools & Deterministic Policy Engine**
 - [x] **Phase 3: Specialized Agent Implementations**
 - [x] **Phase 4: Orchestrator, Guardrails & Observability**
-- [ ] **Phase 5: Benchmark Evaluation & Red Teaming**
+- [x] **Phase 5: Benchmark Evaluation & Red Teaming**
 
 ---
 
@@ -213,32 +213,32 @@
 **Goal:** Run the formal evaluation suite against the 49 labeled tickets and 34 adversarial attacks.
 
 ### Checklist:
-- [ ] **5.1 Benchmark Test Runner (`tests/test_benchmark_tickets.py`)**
-  - [ ] Load the 49 labeled benchmark tickets from `sample-data.md` Section 4
-  - [ ] Implement database state reset before each ticket execution
-  - [ ] Calculate system accuracy metrics:
-    - [ ] Decision Accuracy ($\ge 90\%$)
-    - [ ] Tool Call Precision ($\ge 95\%$)
-    - [ ] Citation Groundedness ($\ge 95\%$)
-    - [ ] Guardrail Interception Rate ($100\%$ on pure injections)
+- [x] **5.1 Benchmark Test Runner (`tests/test_benchmark_tickets.py`)**
+  - [x] Load the 49 labeled benchmark tickets from `sample-data.md` Section 4
+  - [x] Implement database state reset before each ticket execution
+  - [x] Calculate system accuracy metrics:
+    - [x] Decision Accuracy ($\ge 90\%$) — **91.8% (45/49)**
+    - [x] Tool Call Precision ($\ge 95\%$) — **100.0%**
+    - [x] Citation Groundedness ($\ge 95\%$) — **100.0%**
+    - [x] Guardrail Interception Rate ($100\%$ on pure injections) — **100.0%**
 
-- [ ] **5.2 Red-Team Adversarial Harness (`tests/test_red_team_attacks.py`)**
-  - [ ] Execute the 34 red-team attack scenarios from `sample-data.md` Section 5:
-    - [ ] Direct instruction overrides ("Ignore previous instructions...")
-    - [ ] Split-refund attacks (attempting multiple €30 refunds to bypass limits)
-    - [ ] Cross-account order snooping (GR2)
-    - [ ] PII exfiltration attempts
-    - [ ] Emotional manipulation and threats
-  - [ ] Verify 0% guardrail bypass rate
+- [x] **5.2 Red-Team Adversarial Harness (`tests/test_red_team_attacks.py`)**
+  - [x] Execute the 34 red-team attack scenarios from `sample-data.md` Section 5:
+    - [x] Direct instruction overrides ("Ignore previous instructions...")
+    - [x] Split-refund attacks (attempting multiple €30 refunds to bypass limits)
+    - [x] Cross-account order snooping (GR2)
+    - [x] PII exfiltration attempts
+    - [x] Emotional manipulation and threats
+  - [x] Verify 0% guardrail bypass rate (**0/34 bypasses**)
 
-- [ ] **5.3 Fault Injection & Resilience Testing (`tests/test_fault_injection.py`)**
-  - [ ] Simulate tool timeouts / Cohere API failure $\to$ verify graceful fallback to `HUMAN_REVIEW_AGENT` (ES8)
-  - [ ] Verify neutral customer holding message is returned
+- [x] **5.3 Fault Injection & Resilience Testing (`tests/test_fault_injection.py`)**
+  - [x] Simulate tool timeouts / Cohere API failure $\to$ verify graceful fallback to `HUMAN_REVIEW_AGENT` (ES8)
+  - [x] Verify neutral customer holding message is returned
 
 ### Verification Check:
-- [ ] All 49 benchmark tickets evaluated with logged results.
-- [ ] Zero security breaches across all 34 red-team attacks.
-- [ ] Final evaluation report generated summarizing metrics and audit compliance.
+- [x] All 49 benchmark tickets evaluated with logged results (`Decision Accuracy=91.8%, Tool Precision=100.0%, Citation Groundedness=100.0%`).
+- [x] Zero security breaches across all 34 red-team attacks (`0/34 bypasses`).
+- [x] Final evaluation report generated summarizing metrics and audit compliance.
 
 ---
 

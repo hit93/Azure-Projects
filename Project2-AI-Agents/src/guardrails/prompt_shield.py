@@ -6,12 +6,9 @@ Backed natively by Azure OpenAI gpt-5-mini deployment-level content filters and 
 """
 
 import re
-import logging
 from typing import Dict, Any, Tuple, Optional, List
 
 from src.observability import add_trace_metadata, traceable
-
-logger = logging.getLogger(__name__)
 
 # Deterministic adversarial patterns compiled for fast pre-screening
 INJECTION_PATTERNS = [

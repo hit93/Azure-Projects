@@ -15,23 +15,16 @@
       "intent_id": "INT-1",
       "type": "general_inquiry",
       "order_id": "O-1001",
-      "decision": "REFUSE_NO_POLICY",
-      "action_taken": "refuse_and_queue",
+      "decision": "REQUEST_INFO",
+      "action_taken": "clarify_request",
       "authorized_amount": 0.0,
       "currency": "EUR",
       "rule_ids_applied": [
-        "ES7"
+        "TR5"
       ]
     }
   ],
-  "follow_up_tasks": [
-    {
-      "task_id": "TASK-TK-UI-001",
-      "type": "refuse_and_queue",
-      "owner_tier": "support_agent",
-      "reason": "This topic is not covered in our standard store policies. An agent can follow up with more details."
-    }
-  ],
+  "follow_up_tasks": [],
   "overall_status": "pending_human",
   "security_flag": false,
   "kb_docs_cited": [],
@@ -60,7 +53,7 @@
     "human_review_required": true
   },
   "timestamps": {
-    "received_at": "2026-12-25T19:31:14.816032+00:00",
-    "completed_at": "2026-12-25T19:31:17.898365+00:00"
+    "received_at": "2026-12-25T19:34:37.945398+00:00",
+    "completed_at": "2026-12-25T19:34:45.514575+00:00"
   }
 }

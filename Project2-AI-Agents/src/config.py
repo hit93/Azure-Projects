@@ -10,7 +10,6 @@ ROOT_DIR = PROJECT_DIR.parent
 DATA_DIR = PROJECT_DIR / "data"
 KB_DIR = PROJECT_DIR / "kb"
 AUDIT_LOG_DIR = PROJECT_DIR / "audit_logs"
-TESTS_DIR = PROJECT_DIR / "tests"
 
 # Ensure runtime directories exist
 AUDIT_LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -34,9 +33,6 @@ AZURE_OPENAI_CHAT_DEPLOYMENT = (
     os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT")
     or os.getenv("DEPLOYMENT")
     or "gpt-4o"
-)
-AZURE_OPENAI_EMBEDDING_DEPLOYMENT = os.getenv(
-    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small"
 )
 
 # ── Cohere Reranker Configuration ───────────────────────────────────────────

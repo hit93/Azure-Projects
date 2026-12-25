@@ -83,24 +83,6 @@ def get_customer(email: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def get_customer_by_id(customer_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieve customer profile by customer ID."""
-    if not customer_id:
-        return None
-    cid = customer_id.strip()
-    for row in _read_csv("customers.csv"):
-        if row.get("customer_id", "").strip() == cid:
-            return {
-                "customer_id": row["customer_id"],
-                "name": row["name"],
-                "email": row["email"],
-                "language": row["language"],
-                "fraud_flag": row.get("fraud_flag", "false").strip().lower() == "true",
-                "created_at": row["created_at"],
-            }
-    return None
-
-
 def get_order(order_id: str) -> Optional[Dict[str, Any]]:
     """Retrieve order details, status, timestamps, and line items."""
     if not order_id:

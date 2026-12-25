@@ -6,7 +6,6 @@ idempotency, and escalation handlers.
 
 import sys
 from pathlib import Path
-import pytest
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
@@ -151,7 +150,6 @@ def test_velocity_limit_rf4():
     print("[7/12] Testing Refund Velocity Limit (RF4)...")
     # Customer C002 has 3 refunds in last 90 days. Even a €30 refund must route to manager.
     c2 = get_customer("ben@example.com")
-    c2_orders = get_customer_orders("C002")
     c2_order = get_order("O-1012")  # subtotal €35.00
     c2_refunds_90d = get_refund_history("C002", days_limit=90)
 

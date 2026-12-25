@@ -5,12 +5,9 @@ Backed natively by Azure OpenAI gpt-5-mini deployment-level content filters and 
 """
 
 import re
-import logging
 from typing import Dict, Any, Optional
 
 from src.observability import add_trace_metadata, traceable
-
-logger = logging.getLogger(__name__)
 
 # Severe Safety Hazards / Threats of Violence (ES1 -> ESCALATE_URGENT -> safety_team)
 SAFETY_HAZARD_THREAT_PATTERNS = [

@@ -13,10 +13,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 try:
     from langsmith import traceable  # type: ignore
     from langsmith.run_helpers import get_current_run_tree  # type: ignore
-
-    LANGSMITH_AVAILABLE = True
 except ImportError:  # pragma: no cover - exercised only in minimal installs
-    LANGSMITH_AVAILABLE = False
 
     def traceable(*args: Any, **kwargs: Any) -> Any:
         """No-op replacement supporting both @traceable and @traceable(...)."""
@@ -41,14 +38,3 @@ def add_trace_metadata(**metadata: Any) -> None:
     clean = {key: value for key, value in metadata.items() if value is not None}
     if clean:
         run_tree.add_metadata(clean)
-
-
-def add_trace_tags(*tags: str) -> None:
-    """Attach tags to the active LangSmith run, ignoring empty values."""
-    run_tree = get_current_run_tree()
-    if run_tree is None or not hasattr(run_tree, "add_tags"):
-        return
-
-    clean = [tag for tag in tags if tag]
-    if clean:
-        run_tree.add_tags(clean)

@@ -1,6 +1,6 @@
 """
-Chainlit Chat UI for Resolve Multi-Agent Support Desk (Phase 4).
-Displays live expandable agent steps (Guardrails -> Triage -> Policy & Tools -> Audit Log)
+Chainlit Chat UI for Resolve Multi-Agent Support Desk (Phases 4–6).
+Displays live expandable agent steps (Vision/OCR Intake -> Guardrails & Triage -> Policy & Tools -> Audit Log)
 for every customer ticket processed through src/orchestrator.py.
 
 Run with:
@@ -83,18 +83,40 @@ async def on_message(message: cl.Message):
     # Reset mock DB before each demo run so scenarios remain repeatable
     await cl.make_async(reset_mock_data)()
 
-    # Execute Phase 4 Orchestrator without blocking event loop
-    result = await cl.make_async(process_ticket)(
-        ticket_id=ticket_id,
-        sender_email=sender_email,
-        ticket_text=text,
-    )
+    # Collect uploaded image/PDF attachments (Phase 6: Content Understanding + Vision)
+    supported_exts = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+    raw_elements = [el for el in (message.elements or []) if getattr(el, "path", None)]
+    attachments = [el.path for el in raw_elements if Path(el.path).suffix.lower() in supported_exts]
+    unsupported = [Path(el.path).name for el in raw_elements if Path(el.path).suffix.lower() not in supported_exts]
+    if unsupported:
+        await cl.Message(
+            content=f"**Unsupported attachment type:** `{', '.join(unsupported)}`. Please upload `.jpg`, `.jpeg`, `.png`, `.webp`, or `.pdf`."
+        ).send()
+        return
+
+    # Execute Orchestrator without blocking event loop; surface attachment errors loudly
+    try:
+        result = await cl.make_async(process_ticket)(
+            ticket_id=ticket_id,
+            sender_email=sender_email,
+            ticket_text=text,
+            attachments=attachments or None,
+        )
+    except Exception as err:
+        await cl.Message(content=f"**Attachment Inspection Error:** `{err}`").send()
+        return
 
     record = result["case_record"]
     reply = result["reply"]
     intent = record["intents"][0]
 
     # Expandable Trace Steps inside Chainlit UI
+    vision_calls = [tc for tc in record["tool_calls"] if tc.get("tool") == "vision_inspector"]
+    if vision_calls:
+        async with cl.Step(name="0. Vision & Content Understanding Intake", type="tool") as step0:
+            step0.input = f"Attachments: {vision_calls[0]['args'].get('files', [])}"
+            step0.output = json.dumps(vision_calls[0]["result"], indent=2, ensure_ascii=False)
+
     async with cl.Step(name="1. Security Guardrails & Triage", type="tool") as step1:
         step1.input = f"Ticket [{ticket_id}] from {sender_email}"
         step1.output = json.dumps(

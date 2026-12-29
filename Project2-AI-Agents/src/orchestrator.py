@@ -34,6 +34,7 @@ from src.guardrails import (
 from src.agents.triage_agent import triage_ticket
 from src.agents.knowledge_agent import _is_unsupported_topic, query_knowledge_base
 from src.agents.reply_agent import draft_customer_reply
+from src.intake.vision_inspector import inspect_attachments
 from src.tools.mcp_tools import (
     cancel_order,
     execute_refund,
@@ -153,6 +154,7 @@ def _evaluate_policy_decision(
     refunds_90d: List[Dict[str, Any]],
     payments: List[Dict[str, Any]],
     mod_result: Dict[str, Any],
+    vision_result: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Step 4: Deterministic Policy Engine routing based on guardrails, escalations, triage, and context.
@@ -311,8 +313,12 @@ def _evaluate_policy_decision(
         }
 
     # 7. Replacement Evaluation (RP1 - RP4)
-    has_photo = "[photo" in lower
-    photo_shows_label = "label" in lower
+    if vision_result is not None:
+        has_photo = bool(vision_result.get("has_photo", False))
+        photo_shows_label = bool(vision_result.get("photo_shows_label", False))
+    else:
+        has_photo = "[photo" in lower
+        photo_shows_label = "label" in lower
     is_wrong_item = has_any_phrase(sanitized_text, ["wrong size", "wrong item", "wrong colour", "wrong color"]) or "ordered m" in lower
     wants_replacement = (
         detect_replacement_intent(sanitized_text)
@@ -492,6 +498,8 @@ def _execute_traced_pipeline(
     pre_scrubbed_text: str,
     pii_notice: Optional[str],
     received_at: str,
+    vision_result: Optional[Dict[str, Any]] = None,
+    attachment_security_flag: bool = False,
 ) -> Dict[str, Any]:
     """
     Core orchestrated pipeline. Accepts ONLY pre-scrubbed text so raw PII
@@ -505,7 +513,23 @@ def _execute_traced_pipeline(
 
     tool_calls: List[Dict[str, Any]] = []
     follow_up_tasks: List[Dict[str, Any]] = []
-    security_flag = False
+    security_flag = attachment_security_flag
+    if vision_result is not None:
+        if vision_result.get("extracted_text"):
+            ocr_shield = inspect_prompt_shield(vision_result["extracted_text"])
+            if ocr_shield.get("attack_detected"):
+                security_flag = True
+            vision_result = {
+                **vision_result,
+                "extracted_text": ocr_shield.get("sanitized_text", ""),
+            }
+        tool_calls.append(
+            {
+                "tool": "vision_inspector",
+                "args": {"files": vision_result.get("files_inspected", [])},
+                "result": vision_result,
+            }
+        )
 
     # ── Step 1: Prompt Shield & Content Moderation ───────────────────────────
     shield_res = inspect_prompt_shield(pre_scrubbed_text)
@@ -632,6 +656,7 @@ def _execute_traced_pipeline(
         refunds_90d=refunds_90d,
         payments=payments,
         mod_result=mod_res,
+        vision_result=vision_result,
     )
 
     decision_code = policy_decision.get("decision", "ANSWER_ONLY")
@@ -803,10 +828,12 @@ def process_ticket(
     ticket_id: str,
     sender_email: str,
     ticket_text: str,
+    attachments: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Public entrypoint for the Resolve Multi-Agent Support Desk.
-    Pre-scrubs PII BEFORE entering LangSmith tracing or agent execution (GR3 + Phase 4.3).
+    Runs optional vision/OCR intake and pre-scrubs PII BEFORE entering
+    LangSmith tracing or agent execution (GR3 + Phase 4.3 + Phase 6).
     """
     received_at = datetime.now(timezone.utc).isoformat()
 
@@ -815,11 +842,33 @@ def process_ticket(
     scrubbed_text = pii_res["sanitized_text"]
     pii_notice = pii_res.get("security_notice")
 
+    # Phase 6: Inspect uploaded photos/PDFs outside the traced boundary so
+    # extracted OCR text is scrubbed for PII (GR3) before entering any trace.
+    # The prompt-injection check (GR1 / RT-08) runs inside the traced pipeline
+    # so every attachment upload stays in one single LangSmith trace.
+    vision_result: Optional[Dict[str, Any]] = None
+    if attachments:
+        raw_vision = inspect_attachments(attachments)
+        ocr_pii = scrub_pii(raw_vision.get("extracted_text", ""))
+        if ocr_pii.get("security_notice") and not pii_notice:
+            pii_notice = ocr_pii["security_notice"]
+
+        vision_result = {
+            "has_photo": raw_vision["has_photo"],
+            "shows_damage": raw_vision["shows_damage"],
+            "damage_summary": raw_vision["damage_summary"],
+            "photo_shows_label": raw_vision["photo_shows_label"],
+            "label_text": raw_vision["label_text"],
+            "extracted_text": ocr_pii["sanitized_text"],
+            "files_inspected": raw_vision["files_inspected"],
+        }
+
     return _execute_traced_pipeline(
         ticket_id=ticket_id,
         sender_email=sender_email,
         pre_scrubbed_text=scrubbed_text,
         pii_notice=pii_notice,
         received_at=received_at,
+        vision_result=vision_result,
     )
 

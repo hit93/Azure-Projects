@@ -12,7 +12,10 @@ Resolve uses a decoupled, multi-agent architecture built on the Microsoft Azure 
 |                                    AZURE AI AGENT SUITE ARCHITECTURE                               |
 +----------------------------------------------------------------------------------------------------+
 |                                                                                                    |
-|  [ Customer Channels ]  --->  [ Input Guardrails: Azure AI Content Safety & Prompt Shields ]        |
+|  [ Customer Channels: Text / Voice / Photo / PDF ]                                                  |
+|          |                                                                                         |
+|          v  (Phase 6 & 7 Intake: Speech+Translator, Content Understanding+Vision)                  |
+|          +---> [ Pre-Trace PII Scrub (GR3) ] ---> [ Prompt Shields (GR1 / RT-08) ]                 |
 |                                                     |                                              |
 |                                                     v                                              |
 |                                     +-------------------------------+                              |
@@ -55,6 +58,8 @@ Resolve uses a decoupled, multi-agent architecture built on the Microsoft Azure 
 | **Agent Orchestration** | Azure AI Foundry Agent Service / Python SDK | Multi-agent coordination, thread persistence, turn execution, and telemetry tracing. |
 | **Input/Output Guardrails**| Azure AI Content Safety (Prompt Shields) | Detects direct user jailbreak attempts and indirect injection inside emails and attachments. |
 | **Knowledge Retrieval (RAG)**| Cohere Embed / Rerank (`rerank-v3.5`) | Semantic retrieval and reranking over local markdown policy chunks `KB-01`–`KB-12` (no Azure AI Search required). |
+| **Vision & Document Intake (Phase 6)** | Azure AI Content Understanding + Vision model (`gpt-5-mini` / `gpt-4o`) | Reads damage photos, product/size labels (`KB-03`), and receipt/PDF text before entering GR1/GR3 guardrails. |
+| **Voice & Translation Intake (Phase 7)** | Azure AI Speech (STT) + Azure AI Translator (REST API) | Transcribes audio complaints and translates non-English input before pre-trace GR3 scrubbing. |
 | **Tool Execution** | Model Context Protocol (MCP) Server / Python tools | Secure, typed tool server reading CSV mock data (`orders.csv`, `customers.csv`, `payments.csv`). |
 | **Identity & Access** | Microsoft Entra ID (Managed Identities) | Keyless, role-based access control (RBAC) granting least privilege to each agent. |
 | **Audit Storage** | Azure Blob Storage (Immutable WORM Policy) | Append-only audit storage ensuring tamper-resistant decision and trace records. |
@@ -118,6 +123,28 @@ Resolve uses a decoupled, multi-agent architecture built on the Microsoft Azure 
   3. *Velocity Limits (RF4):* Check 90-day refund count; if $\ge 3 \to$ `HUMAN_REVIEW_MANAGER`.
   4. *Fraud Check (RF5):* If `fraud_flag == true` $\to$ `HUMAN_REVIEW_MANAGER` (never mention fraud to the customer).
   5. *Cap and duplicates (RF6):* Refund cannot exceed item subtotal minus prior refunds, and an order can have only one open refund; a repeat request is `MERGE_DUPLICATE`.
+
+### 3.5 Multimodal Intake Layer (Phases 6 & 7)
+Two small, focused modules under `src/intake/` normalize non-text inputs into the exact same Step 1–7 pipeline (zero changes required to `policy_engine.py`, `mcp_tools.py`, or the three agents):
+- **`src/intake/vision_inspector.py` (Phase 6 — Vision & Content Understanding):**
+  - Accepts image (`.jpg`/`.png`) or PDF paths via optional `attachments` parameter in `process_ticket()`.
+  - Uses Azure AI Content Understanding (`CU_ENDPOINT`, `CU_KEY`) for OCR/fields and a multimodal vision model for structured JSON:
+    ```json
+    {
+      "has_photo": true,
+      "shows_damage": true,
+      "damage_summary": "torn seam on left glove",
+      "photo_shows_label": true,
+      "label_text": "Size S",
+      "extracted_text": "..."
+    }
+    ```
+  - Replaces the text-only `"[photo"` / `"label"` heuristics when attachments are supplied. All `extracted_text` flows through `scrub_pii` (GR3) and `prompt_shield` (GR1 / RT-08).
+- **`src/intake/voice_translator.py` (Phase 7 — Speech & Translator):**
+  - Accepts audio file paths (`.wav`/`.mp3`/`.m4a`) via optional `audio_path` parameter in `process_ticket()`.
+  - Transcribes speech with `azure-cognitiveservices-speech` (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`) and translates non-English text with Azure AI Translator REST API (`AZURE_TRANSLATOR_KEY`, `AZURE_TRANSLATOR_REGION` / `AZURE_TRANSLATOR_ENDPOINT`).
+  - Returns `{"original_text", "detected_language", "english_text"}` **before** `scrub_pii()` and the `@traceable` LangSmith boundary so spoken card numbers are masked prior to tracing/logging.
+- **Error Handling Policy:** Surface missing-credential and Azure API errors loudly rather than falling back silently to regex heuristics.
   6. *Reply Hygiene (OP1–OP5):* Mask card numbers/PII, match customer language, exclude internal jargon.
 
 ---

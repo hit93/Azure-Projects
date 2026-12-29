@@ -1,6 +1,6 @@
 # AI-103: Azure AI Agent Suite
 
-A collection of four connected projects demonstrating AI agent patterns on Microsoft Azure.
+Two connected projects demonstrating AI agent patterns on Microsoft Azure.
 
 ---
 
@@ -41,19 +41,8 @@ Self-contained multi-agent system that reads a customer ticket, finds the answer
 - **Observability:** Foundry tracing across all four agents, with latency and token breakdowns per step.
 - **Delivery:** Infrastructure defined as code and deployed through GitHub Actions with keyless authentication. The evaluation and red-team suites run before each release.
 
-- **Key Services:** Foundry Agent Service (multi-agent orchestration), MCP server (orders and refunds tools on mock data), Azure AI Search (policy documents), Azure AI Content Safety (guardrails and Prompt Shields), Microsoft Entra managed identities, Azure Blob immutable storage (audit log), PyRIT (red teaming), Foundry tracing and evaluations, Azure Monitor / Application Insights, GitHub Actions.
+- **Key Services:** Foundry Agent Service (multi-agent orchestration), MCP server (orders and refunds tools on mock data), Azure AI Search (policy documents), Azure AI Content Safety (guardrails and Prompt Shields), **Azure AI Content Understanding + Vision model (planned Phase 6: damage & label reading)**, **Azure AI Speech & Translator (planned Phase 7: voice transcription & translation)**, Microsoft Entra managed identities, Azure Blob immutable storage (audit log), PyRIT (red teaming), LangSmith / Foundry tracing and evaluations, Azure Monitor / Application Insights, GitHub Actions.
+- **Multimodal Intake (Phases 6 & 7):**
+  - **Read Damage & Label (Phase 6):** Azure AI Content Understanding + vision model inspects uploaded photos/PDFs to verify damage and visible product/size labels (`KB-03`), passing extracted text through `scrub_pii` (GR3) and `prompt_shield` (GR1 / RT-08).
+  - **Transcribe & Translate Complaints (Phase 7):** Azure AI Speech (STT) + Azure AI Translator converts voice complaints in any language to text before entering the same guarded Step 1–7 pipeline.
 - **What makes it meaningful:** Real decisions with real risk limits, grounded answers, a human-in-the-loop path, full traceability of every decision, and measurable quality and security (groundedness, correct routing, refund accuracy, attack success rate).
-
----
-
-### Project 3: Vision & Content Understanding Suite
-Multimodal system for computer vision, document intelligence, and generative media.
-- **Capabilities:** Visual Q&A, image/video generation and editing, and responsible AI guardrails.
-- **Key Services:** Azure OpenAI (multimodal/vision models), Azure AI Content Understanding.
-
----
-
-### Project 4: Voice-Enabled Text Analytics Agent
-Speech interface and text processing service designed to integrate across the suite.
-- **Capabilities:** Voice front-end for Project 1; registers as an MCP tool monitored by Project 2.
-- **Key Services:** Azure AI Speech (STT/TTS), Azure AI Translator, LLM structured text analytics.

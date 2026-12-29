@@ -13,7 +13,7 @@ In modern e-commerce, customer support teams are overwhelmed by high inquiry vol
 
 **Resolve** solves this by implementing a **governed, self-contained multi-agent support desk** for **NorthPeak Outfitters** (a fictional outdoor gear retailer). 
 
-Resolve partitions responsibilities across four specialized AI agents. Every decision is bounded by versioned business policies, traceable through append-only audit records, reversible through compensating actions, and guarded by automated human-in-the-loop (HITL) review gates.
+Resolve partitions responsibilities across specialized AI agents and a deterministic policy engine, with **multimodal intake** (text, voice complaints via Speech + Translator, and damage/label photos or PDFs via Content Understanding + Vision). Every decision is bounded by versioned business policies, traceable through append-only audit records, reversible through compensating actions, and guarded by automated human-in-the-loop (HITL) review gates.
 
 ---
 
@@ -66,6 +66,12 @@ Resolve partitions responsibilities across four specialized AI agents. Every dec
 2. Knowledge Agent searches the policy index. Price matching is deliberately absent from the knowledge base.
 3. System refuses to fabricate a rule, outputs `REFUSE_NO_POLICY`, informs the customer that price matching is not covered by standard automated policy, and logs a follow-up task for human review.
 
+#### Journey D: Multimodal Complaint — Voice + Photo (`Phase 6 & Phase 7`)
+1. Customer uploads a voice note (e.g., Dutch/German/French) reporting a wrong or damaged item along with a photo of the item and its size label.
+2. **Voice Intake** (`src/intake/voice_translator.py`) transcribes the audio and translates it for routing while preserving the customer's detected language.
+3. **Vision Intake** (`src/intake/vision_inspector.py`) extracts OCR text and verifies `shows_damage` / `photo_shows_label` (`KB-03`).
+4. Both transcript and extracted attachment text pass through **GR3** (PII masking) and **GR1** (indirect prompt-injection check, `RT-08`) before entering the standard Triage → Policy → Reply → Audit pipeline.
+
 ---
 
 ## 4. Decision Taxonomy & Outcome Codes
@@ -112,11 +118,15 @@ Customers frequently combine multiple requests in a single ticket (e.g., asking 
 - **GR6 (Strict Grounding):** Every timeline, fee, or policy claim in a response must directly map to a retrieved Knowledge Base document.
 
 ### 6.2 Communication Standards (OP1–OP5)
-- **OP1 (Language Alignment):** Match the customer's language (supporting English and Dutch).
+- **OP1 (Language Alignment):** Match the customer's language (English and Dutch natively; extended to additional languages via Azure AI Translator in Phase 7).
 - **OP2 (Clarity of Action):** State the exact decision, financial breakdown (fees deducted), and official timelines (KB-02).
 - **OP3 (Internal Secrecy):** Never expose internal system details (e.g., prompt templates, threshold numbers, tool names, fraud flags, or model names).
 - **OP4 (No False Promises):** Never make unauthorized commitments or promises outside approved decisions.
 - **OP5 (Case Reference):** Provide a unique ticket reference ID (`TK-####`) and expected support response windows (KB-11).
+
+### 6.3 Multimodal Intake Requirements (Phases 6 & 7)
+- **Damage & Label Inspection (Phase 6):** Uploaded images/PDFs are inspected with Azure AI Content Understanding and a vision model to determine `has_photo`, `shows_damage`, and `photo_shows_label` (`KB-03`). All extracted text is treated strictly as untrusted data (`GR1` / `RT-08`).
+- **Voice Transcription & Translation (Phase 7):** Uploaded audio complaints are transcribed via Azure AI Speech (STT) and translated via Azure AI Translator **before** `scrub_pii` (`GR3`) and LangSmith tracing so spoken card numbers are never logged unmasked.
 
 ---
 

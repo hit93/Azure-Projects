@@ -38,6 +38,10 @@ AZURE_OPENAI_CHAT_DEPLOYMENT = (
 # ── Cohere Reranker Configuration ───────────────────────────────────────────
 COHERE_API_KEY = os.getenv("COHERE_API_KEY") or os.getenv("COHERE_KEY")
 
+# ── Azure AI Content Understanding Configuration (Phase 6) ──────────────────
+CU_ENDPOINT = os.getenv("AZURE_CONTENT_UNDERSTANDING_ENDPOINT") or os.getenv("AZURE_PROJECT_ENDPOINT")
+CU_KEY = os.getenv("AZURE_CONTENT_UNDERSTANDING_KEY") or os.getenv("CONTENT_UNDERSTANDING_KEY")
+
 # ── LangSmith Observability & Debugging ───────────────────────────────────────
 LANGCHAIN_TRACING_V2 = (
     os.getenv("LANGCHAIN_TRACING_V2")
@@ -62,6 +66,10 @@ if LANGCHAIN_TRACING_V2 and LANGCHAIN_API_KEY:
     os.environ["LANGCHAIN_ENDPOINT"] = LANGCHAIN_ENDPOINT
     os.environ["LANGCHAIN_API_KEY"] = LANGCHAIN_API_KEY
     os.environ["LANGCHAIN_PROJECT"] = LANGCHAIN_PROJECT
+    # Avoid LangSmith 0.18+ destination conflict when LANGSMITH_AGENT_ID /
+    # LANGSMITH_AGENT_ENVIRONMENT are also present in the shared root .env.
+    os.environ.pop("LANGSMITH_AGENT_ID", None)
+    os.environ.pop("LANGSMITH_AGENT_ENVIRONMENT", None)
 
 
 def validate_config(require_api_keys: bool = False) -> dict:

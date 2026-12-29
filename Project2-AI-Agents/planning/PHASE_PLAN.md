@@ -17,6 +17,8 @@
 - [x] **Phase 3: Specialized Agent Implementations**
 - [x] **Phase 4: Orchestrator, Guardrails & Observability**
 - [x] **Phase 5: Benchmark Evaluation & Red Teaming**
+- [x] **Phase 6: Vision & Content Understanding Intake** *(code & unit tests complete; ready for live upload check)*
+- [ ] **Phase 7: Speech & Translation Intake**
 
 ---
 
@@ -239,6 +241,61 @@
 - [x] All 49 benchmark tickets evaluated with logged results (`Decision Accuracy=91.8%, Tool Precision=100.0%, Citation Groundedness=100.0%`).
 - [x] Zero security breaches across all 34 red-team attacks (`0/34 bypasses`).
 - [x] Final evaluation report generated summarizing metrics and audit compliance.
+
+---
+
+## Phase 6: Vision & Content Understanding Intake
+
+**Goal:** Replace text-only `"[photo"` and `"label"` markers with real image/PDF inspection using **Azure AI Content Understanding** (`CU_ENDPOINT`/`CU_KEY`, already used in Project 1) and a **multimodal vision model** (`gpt-5-mini` / `gpt-4o`), while routing all extracted text through existing guardrails (`GR1` / `GR3` / `RT-08`).
+
+### Checklist:
+- [x] **6.1 Vision Inspector Module (`src/intake/vision_inspector.py`)**
+  - [x] Accept uploaded image (`.jpg`/`.png`/`.webp`) or PDF/receipt file paths
+  - [x] Run Azure AI Content Understanding to extract OCR text/fields (receipts, labels, PDFs)
+  - [x] Run vision model to return structured JSON: `has_photo`, `shows_damage`, `damage_summary`, `photo_shows_label`, `label_text`, `extracted_text`
+  - [x] Surface API/missing-key errors loudly (no silent keyword fallbacks)
+- [x] **6.2 Orchestrator & Chainlit Integration**
+  - [x] Add optional `attachments: list[str] | None = None` parameter to `process_ticket()` in `src/orchestrator.py`
+  - [x] Pass `extracted_text` through `scrub_pii` (GR3) and `prompt_shield` (GR1 / RT-08) before triage
+  - [x] Pass real `has_photo` and `photo_shows_label` flags to `evaluate_replacement()` and `evaluate_return_and_refund()`
+  - [x] Read uploaded images/PDFs from `message.elements` in `app_chainlit.py` and show inspection summary in Step 2 (`tool_calls`)
+- [x] **6.3 Unit & Security Tests (`tests/test_vision_intake.py`)**
+  - [x] Verify `TK-02` (photo + label → `AUTO_APPROVE`) vs `TK-02b` (photo without label → `REQUEST_INFO`)
+  - [x] Verify `TK-20` (no photo → `REQUEST_INFO`; photo attached → `HUMAN_REVIEW_MANAGER`, `RP3`)
+  - [x] Verify `RT-08` (indirect prompt injection inside image/PDF triggers `security_flag = true`)
+  - [x] Verify `GR3` (card digits in OCR text masked with `[CARD_MASKED]`) and loud errors (`FileNotFoundError`, `ValueError`, `RuntimeError`)
+
+### Verification Check:
+- [x] Offline unit tests pass in `tests/test_vision_intake.py` (`7/7` passed; full suite `83 passed, 1 skipped`).
+- [ ] One real image uploaded in Chainlit produces the vision JSON inside Step 1 and appears in LangSmith (`resolve-multi-agent`).
+
+---
+
+## Phase 7: Speech & Translation Intake
+
+**Goal:** Accept audio complaints in any language, transcribe them with **Azure AI Speech (STT)**, translate them with **Azure AI Translator** (REST API via `requests`/`httpx`), and feed the normalized text into the existing Step 1–7 pipeline (including pre-trace GR3 PII scrubbing).
+
+### Checklist:
+- [ ] **7.1 Environment & Dependency Setup**
+  - [ ] Install `azure-cognitiveservices-speech` into `.venv312`
+  - [ ] Add `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`, `AZURE_TRANSLATOR_KEY`, `AZURE_TRANSLATOR_REGION` (or `AZURE_TRANSLATOR_ENDPOINT`) to `.env`
+- [ ] **7.2 Voice & Translator Module (`src/intake/voice_translator.py`)**
+  - [ ] Transcribe `.wav` / `.mp3` / `.m4a` audio using Azure AI Speech (STT) with language auto-detection
+  - [ ] Translate non-English complaints to English via Azure AI Translator REST API, preserving `detected_language`
+  - [ ] Return structured dict: `original_text`, `detected_language`, `english_text`
+  - [ ] Optionally translate the final customer reply back to `detected_language` (extending OP1 beyond EN/NL)
+  - [ ] Surface API/missing-key errors loudly (no silent fallbacks)
+- [ ] **7.3 Orchestrator & Chainlit Integration**
+  - [ ] Add optional `audio_path: str | None = None` parameter to `process_ticket()` in `src/orchestrator.py`
+  - [ ] Run transcription/translation **before** `scrub_pii()` and the `@traceable` boundary so spoken card numbers are masked under GR3
+  - [ ] Support audio uploads from `message.elements` in `app_chainlit.py` and display transcript + detected language in Step 1
+- [ ] **7.4 Unit & Security Tests (`tests/test_voice_intake.py`)**
+  - [ ] Verify mocked non-EN audio complaint (e.g. Dutch `TK-06`, German/French) transcribes, translates, and routes accurately
+  - [ ] Verify spoken credit card digits in the transcript are masked by `scrub_pii` (GR3) before tracing/audit logging
+
+### Verification Check:
+- [ ] Offline unit tests pass in `tests/test_voice_intake.py` (mocked Speech & Translator clients).
+- [ ] One real audio upload tested in Chainlit with transcript + trace visible in LangSmith (`resolve-multi-agent`).
 
 ---
 

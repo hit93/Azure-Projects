@@ -805,8 +805,6 @@ def _finalize_case_record(
             "policy_version": "1.0.0",
             "prompt_version": "1.0.0",
             "model": AZURE_OPENAI_CHAT_DEPLOYMENT,
-            "total_tokens": 0,
-            "cost_estimate_usd": 0.0,
             "human_review_required": overall_status == "pending_human",
         },
         "timestamps": {

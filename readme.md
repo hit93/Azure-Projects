@@ -51,27 +51,29 @@ Self-contained multi-agent system that reads a customer ticket, finds the answer
 
 ## Future Work
 
-### 1. Fix Existing Gaps in `Resolve`
+### 1. Fix Existing Gaps
 - [ ] Remove unsupported `temperature=` arguments from `triage_agent.py` (`0.0`), `knowledge_agent.py` (`0.0`), and `reply_agent.py` (`0.2`) so `gpt-5-mini` runs live instead of falling back via `except Exception:`.
 - [ ] Wire `vision_result` fields (`shows_damage`, `damage_summary`, `label_text`, `extracted_text`) into `triage_ticket()` and `draft_customer_reply()`.
 - [ ] Tighten citation checks in `knowledge_agent.py` (verify `KB-\d{2}` IDs exist in `top_docs`; stop backfilling `matched_citations[:2]`).
-- [ ] Capture OpenAI `response.usage` to replace hardcoded `total_tokens: 0` and `cost_estimate_usd: 0.0` in `src/orchestrator.py`.
 - [ ] Update root `requirements.txt` (add `chainlit` and `pytest`; remove duplicate `azure-identity`).
 
-### 2. Production Upgrades Inside `Resolve`
-- [ ] **FastAPI REST API:** Expose `process_ticket()` over HTTP with Pydantic schemas, auth, and health endpoints so other applications can call it.
-- [ ] **PostgreSQL:** Replace unlocked CSV writes (`src/tools/mcp_tools.py`) and per-message `reset_mock_data()` (`app_chainlit.py`) for safe concurrent requests, append-only audit logs, and human-review decisions.
-- [ ] **Docker & GitHub Actions CI:** Containerize the service and run the offline pytest suite (including the 49 benchmark + 34 red-team tests) on every PR, plus a live-LLM evaluation mode.
-- [ ] **Architecture Decisions Doc (1 page):** Record key trade-offs (deterministic policy engine vs. LLM, current LangSmith setup, and why deferred tools are excluded).
+### 2. Next Improvements to `Resolve`
+- [ ] **GitHub Actions CI:** No `.github/` directory exists yet; run the offline pytest suite (including 49 benchmark + 34 red-team tests) on every push at zero API cost.
+- [ ] **Live-LLM eval mode:** `test_benchmark_tickets.py` and `test_red_team_attacks.py` patch API keys to `""`; add an opt-in live run to measure actual `gpt-5-mini` and Cohere behavior after removing `temperature=`.
+- [ ] **Reproducible Docker image (Python 3.12):** Chainlit failed on Python 3.14 (`anyio` `TypeError`) and worked on Python 3.12 (`.venv312`); a pinned container prevents version drift once `requirements.txt` is fixed.
+- [ ] **Thin FastAPI wrapper (`api.py`):** Uses already-installed `fastapi`/`uvicorn`/`pydantic` to expose `process_ticket()` over HTTP with `/health`, `/ready`, and API-key auth (currently only `app_chainlit.py` can call it).
+- [ ] **Architecture Decisions Doc (1 page):** Capture why policy rules stay deterministic, why tracing uses LangSmith, and why deferred items are excluded.
 
-### 3. Separate Companion Work
-- [ ] **`.NET` Integration Demo (separate folder/repo):** Small ASP.NET Core (C#) app calling the `Resolve` FastAPI endpoint to demonstrate integrating AI into an existing `.NET` application.
-- [ ] **Azure Cloud Deployment (`infra/`):** Deploy the containerized API to Azure (e.g., Container Apps or App Service) once Docker and FastAPI are ready.
-- [ ] **Phase 7 (Voice Intake):** Add `src/intake/voice_translator.py` using Azure AI Speech (STT) + Azure AI Translator.
-
-### 4. Deferred (No Current Requirement or Bottleneck)
-- **`pgvector` / Azure AI Search:** KB is currently 12 files / 4.7 KB total.
+### 3. Deferred
+- **PostgreSQL:** Needed only for concurrent requests or persistent multi-user state (currently `src/tools/mcp_tools.py` writes unlocked CSVs and `app_chainlit.py` resets them per message).
+- **Resumable HITL approval / LangGraph:** `pending_human` currently records a task dict and exits with no resume/approve path.
+- **Standalone MCP server:** `src/tools/mcp_tools.py` runs in-process today; upgrade when enforcing a real protocol and per-agent permission boundary.
+- **Phase 7 (Voice Intake):** Requires `azure-cognitiveservices-speech` and Azure Speech/Translator keys in `.env`.
+- **PyRIT dynamic red-teaming:** Wait until live `gpt-5-mini` calls work (so it tests the model, not fallback regex).
+- **Cloud deployment (`infra/`):** Wait until Docker and `api.py` exist.
+- **`pgvector` / Azure AI Search:** KB is 12 files / 4.7 KB total.
 - **`LiteLLM`:** All 4 LLM call sites use `AzureOpenAI` only.
 - **`MLflow` / `Langfuse`:** LangSmith tracing is already live on `resolve-multi-agent`.
 - **`Kubernetes` / `Helm`:** No Dockerfile, API server, or multi-service runtime exists yet.
+- **Per-ticket token/cost fields in `audit_logs/`:** Deployment-level usage and spend are tracked in Azure Monitor.
 
